@@ -95,7 +95,7 @@ _SCHEMA = {
     },
 }
 
-_CURRENCY_SIGNS = {"GBP": ("£", "gbp"), "EUR": ("€", "eur"), "USD": ("$", "usd")}
+_CURRENCY_SIGNS = {"GBP": ("£", "gbp", "pounds"), "EUR": ("€", "eur"), "USD": ("$", "usd")}
 
 
 @dataclass
@@ -257,6 +257,21 @@ def _flat(s: str) -> str:
     return re.sub(r"[\W_]+", "", _squash(s))
 
 
+def _shown_as_price(amount: str, quote: str, signs: tuple[str, ...]) -> bool:
+    """The amount appears as a price: next to its currency sign or code ("£45", "45 GBP"),
+    or written with pence ("45.00"). A bare count ("for 2 people") is not a price."""
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", quote.casefold())
+    for m in _NUMBER.finditer(text):
+        if Decimal(m.group(0)) != Decimal(amount) or _UNIT.match(text, m.end()):
+            continue
+        before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
+        if any(before.endswith(sign) or after.startswith(sign) for sign in signs):
+            return True
+        if re.fullmatch(r"\d+\.\d{2}", m.group(0)):
+            return True
+    return False
+
+
 def _duration_in_quote(minutes: int, quote: str) -> bool:
     q = quote.casefold()
     for m in _DURATION.finditer(q):  # a number counts only with its unit: "£60" is not 60 minutes
@@ -303,8 +318,8 @@ def check(answer: dict, pages: dict[str, tuple[str, str]]) -> Reading:
                 out.dropped.append(f"price of {name!r}: {s.get('price_amount')!r} {currency!r} is not a price")
             elif Decimal(amount) not in _numbers(quote):
                 out.dropped.append(f"price of {name!r}: {amount} is not in its quote")
-            elif not any(sign in quote for sign in signs) and currency != "GBP":
-                out.dropped.append(f"price of {name!r}: currency {currency} is not shown in its quote")
+            elif not _shown_as_price(amount, quote, signs):
+                out.dropped.append(f"price of {name!r}: {amount} is not shown as a {currency} price in its quote")
             else:
                 svc["price"] = {"amount": amount, "currency": currency}
         minutes = s.get("duration_minutes")
