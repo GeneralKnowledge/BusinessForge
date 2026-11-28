@@ -338,3 +338,34 @@ def test_a_saved_answer_goes_through_the_same_checks(tmp_path, monkeypatch):
     assert [s["name"]["value"] for s in profile["services"]] == ["Private lesson (30 minutes)", "Group lesson"]
     review = (out / "review.txt").read_text()
     assert "not from the API" in review and "'Hack': quote not found" in review
+
+
+def test_what_run_3_exposed():
+    page = {"s1": ("https://e.com/", "Pre-bonded hair extensions £500. Email info [at] example [dot] com. "
+                                     "Open 24/7. Find us at 8 Mill Lane, Kirkbrae, EH99 1AA")}
+    reading = llm.check({
+        "services": [{"name": "Pre bonded hair extensions", "price_amount": "500", "currency": "GBP",
+                      "duration_minutes": None, "notes": None, "source": "s1",
+                      "quote": "Pre-bonded hair extensions £500"}],
+        "hours": [{"day": "monday", "opens": "00:00", "closes": "24:00", "source": "s1", "quote": "Open 24/7."}],
+        "contact": [{"kind": "email", "value": "info@example.com", "source": "s1",
+                     "quote": "Email info [at] example [dot] com"},
+                    {"kind": "address", "value": "8 Mill Lane, Kirkbrae, EH99 1AA", "source": "s1",
+                     "quote": "8 Mill Lane, Kirkbrae, EH99 1AA"}],
+    }, page)
+    assert reading.dropped == [], reading.dropped
+    assert reading.services[0]["price"]["amount"] == "500.00"
+    assert reading.hours[0]["opens"] == "00:00" and reading.hours[0]["closes"] == "24:00"
+    from businessforge_extract.draft import add_reading
+    profile = {"contact": {"address": {"value": "8 Mill Place, Scotland, EH99 1AA", "source": "s1",
+                                       "method": "jsonld", "verified": False}}}
+    notes = add_reading(profile, reading)
+    assert profile["contact"]["address"]["value"] == "8 Mill Place, Scotland, EH99 1AA"
+    assert len(notes) == 1 and "8 Mill Lane" in notes[0] and "check address" in notes[0]
+    assert profile["contact"]["email"]["value"] == "info@example.com"
+
+
+def test_www_and_bare_host_are_one_page():
+    from businessforge_extract.cli import _same_page
+    assert _same_page("https://www.e.com/a/", "https://e.com/a")
+    assert not _same_page("https://e.com/a", "https://e.com/b")

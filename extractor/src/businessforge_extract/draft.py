@@ -169,8 +169,11 @@ def add_booking(profile: dict, sid: str, url: str) -> None:
         actions["book"] = {"kind": "link", "value": url, "source": sid, "method": "html", "verified": False}
 
 
-def add_reading(profile: dict, reading) -> None:
-    """Merges checked model output (llm.Reading). Structured data found earlier wins."""
+def add_reading(profile: dict, reading) -> list[str]:
+    """Merges checked model output (llm.Reading). Values found earlier (structured data,
+    links) are kept; where the page text gives something different, the difference is
+    returned as a note for the reviewer rather than dropped silently."""
+    notes: list[str] = []
     if reading.services:
         services = profile.setdefault("services", [])
         for s in reading.services:
@@ -188,8 +191,17 @@ def add_reading(profile: dict, reading) -> None:
         ]
     contact = profile.setdefault("contact", {})
     for c in reading.contact:
+        value = c["value"].removeprefix("mailto:") if c["kind"] == "email" else c["value"]
         if c["kind"] not in contact:
-            value = c["value"].removeprefix("mailto:") if c["kind"] == "email" else c["value"]
             contact[c["kind"]] = _field(value, c["source"], "llm", 0.7)
+        elif _comparable(contact[c["kind"]]["value"]) != _comparable(value):
+            kept = contact[c["kind"]]
+            notes.append(f"check {c['kind']}: kept {kept['value']!r} ({kept['source']}, {kept['method']}), "
+                         f"but page text on {c['source']} says {value!r}")
     if not contact:
         del profile["contact"]
+    return notes
+
+
+def _comparable(value: str) -> str:
+    return re.sub(r"[\W_]+", "", value.casefold().replace("united kingdom", "").replace("scotland", ""))

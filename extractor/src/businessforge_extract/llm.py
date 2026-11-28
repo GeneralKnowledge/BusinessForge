@@ -110,7 +110,16 @@ class Reading:
 
 
 def _squash(s: str) -> str:
-    return " ".join(s.replace("’", "'").replace(" ", " ").split()).casefold()
+    """For comparing a quote with its page: case, curly quotes, spacing and the hyphen in
+    words such as "pre-bonded" don't count."""
+    s = re.sub(r"(?<=\w)[-\u2010\u2011\u2013](?=\w)", " ", s.replace("\u2019", "'").replace("\u00a0", " "))
+    return " ".join(s.split()).casefold()
+
+
+def _unhide_email(s: str) -> str:
+    """"info [at] example [dot] com", written to hide it from scrapers, made plain."""
+    s = re.sub(r"\s*[\[(]\s*at\s*[\])]\s*", "@", s, flags=re.I)
+    return re.sub(r"\s*[\[(]\s*dot\s*[\])]\s*", ".", s, flags=re.I)
 
 
 def prompt(pages: dict[str, tuple[str, str]], category: str) -> tuple[str, list[str]]:
@@ -225,9 +234,12 @@ def _times_in(quote: str) -> tuple[set[int], set[int]]:
             ambiguous.update({minutes, minutes + 12 * 60})
     if "noon" in q or "midday" in q:
         certain.add(12 * 60)
-    if "midnight" in q:
-        certain.add(0)
+    if "midnight" in q or _ALWAYS_OPEN.search(q):
+        certain.add(0)  # 00:00 and 24:00
     return certain, ambiguous - certain
+
+
+_ALWAYS_OPEN = re.compile(r"\b24\s*/\s*7\b|\b24 hours a day\b|\bopen 24 hours\b")
 
 
 def _hour_in_quote(t: str, quote: str) -> str | None:
@@ -252,7 +264,7 @@ def _day_in_quote(day: str, quote: str) -> bool:
     """The quote names the day: itself, its short form, a range that covers it, or every day."""
     q = quote.casefold()
     want = _DAYS.index(day)
-    if re.search(r"\b(daily|every day|everyday|7 days|seven days|all week)\b", q):
+    if re.search(r"\b(daily|every day|everyday|7 days|seven days|all week)\b", q) or _ALWAYS_OPEN.search(q):
         return True
     if want < 5 and re.search(r"\bweekdays?\b", q):
         return True
@@ -376,7 +388,8 @@ def check(answer: dict, pages: dict[str, tuple[str, str]]) -> Reading:
         if c["kind"] == "address":
             shown = bool(_flat(value)) and _flat(value) in _flat(c["quote"])
         else:
-            shown = _squash(value).replace(" ", "") in _squash(c["quote"]).replace(" ", "")
+            quote = _unhide_email(c["quote"]) if c["kind"] == "email" else c["quote"]
+            shown = _squash(value).replace(" ", "") in _squash(quote).replace(" ", "")
         if not shown:
             out.dropped.append(f"{c['kind']} {value!r}: not in its quote")
             continue

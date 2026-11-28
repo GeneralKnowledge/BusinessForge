@@ -16,6 +16,7 @@ import json
 import shutil
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 from .discover import booking_links, pick_pages
@@ -66,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         if "html" not in page.content_type.lower() and page.content_type:
             notes.append(f"not read ({topic}): {url}: {page.content_type}")
             continue
-        if any(page.url == u for _, u, _ in read):
+        if any(_same_page(page.url, u) for _, u, _ in read):
             continue
         sid = add_source(profile, page.url, page.fetched)
         facts = read_page(decode(page.body, page.content_type))
@@ -92,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
             notes.append(f"language model step failed: {type(e).__name__}: {e}")
         else:
             reading = llm.check(answer, texts)
-            add_reading(profile, reading)
+            notes += add_reading(profile, reading)
             notes += [f"conflict: {c}" for c in llm.conflicts(reading.services)]
             notes += [f"dropped: {d}" for d in reading.dropped]
             _, cut = llm.prompt(texts, args.category)
@@ -138,6 +139,14 @@ def write_pack(out: Path, profile: dict, review: str, texts: dict[str, tuple[str
     except BaseException:
         shutil.rmtree(fresh, ignore_errors=True)
         raise
+
+
+def _same_page(a: str, b: str) -> bool:
+    """www.example.com/a/ and example.com/a are one page (a redirect can land on either)."""
+    def key(url: str) -> tuple:
+        parts = urllib.parse.urlsplit(url)
+        return ((parts.hostname or "").removeprefix("www."), parts.path.rstrip("/") or "/", parts.query)
+    return key(a) == key(b)
 
 
 if __name__ == "__main__":
