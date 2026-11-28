@@ -70,7 +70,7 @@ def test_whole_shop_run(tmp_path, monkeypatch):
         "https://example-tack.com/products.json?limit=24": (200, {"Content-Type": "application/json"},
                                                              json.dumps(LIST).encode()),
         "https://example-tack.com/cdn/shop/files/numnah.jpg?width=600": (200, {"Content-Type": "image/jpeg"},
-                                                                         b"\xff\xd8jpeg"),
+                                                                         b"\xff\xd8\xffjpeg"),
     }))
     out = tmp_path / "pack"
     assert cli.main([STORE, "--out", str(out), "--category", "shop"]) == 0
@@ -81,9 +81,25 @@ def test_whole_shop_run(tmp_path, monkeypatch):
     image = profile["products"][0]["image"]
     assert image["value"] == "images/products/1.jpg" and image["method"] == "feed"
     assert profile["sources"][image["source"]]["url"].endswith("numnah.jpg?width=600")
-    assert (out / "images" / "products" / "1.jpg").read_bytes() == b"\xff\xd8jpeg"
+    assert (out / "images" / "products" / "1.jpg").read_bytes() == b"\xff\xd8\xffjpeg"
     assert "verified\": true" not in json.dumps(profile)
     assert "products[0].price" in (out / "review.txt").read_text()
+
+
+def test_a_photo_that_is_not_png_or_jpeg_is_left_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(Site, "__init__", fake_site({
+        "https://example-tack.com/robots.txt": (404, {}, b""),
+        "https://example-tack.com/": (200, {"Content-Type": "text/html"}, HOME),
+        "https://example-tack.com/products.json?limit=24": (200, {}, json.dumps(LIST).encode()),
+        "https://example-tack.com/cdn/shop/files/numnah.jpg?width=600": (200, {"Content-Type": "image/jpeg"},
+                                                                         b"RIFF....WEBP"),
+    }))
+    out = tmp_path / "pack"
+    assert cli.main([STORE, "--out", str(out)]) == 0
+    profile = json.loads((out / "profile.json").read_text())
+    assert "image" not in profile["products"][0]
+    assert not (out / "images").exists()
+    assert "not a PNG or JPEG" in (out / "review.txt").read_text()
 
 
 def test_a_site_that_is_not_a_shop_asks_for_no_list(tmp_path, monkeypatch):

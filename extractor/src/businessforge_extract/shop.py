@@ -23,7 +23,8 @@ MAX_PRODUCTS = 24  # the profile allows 60; a preview grid needs far fewer
 MAX_SHORT_TEXT = 120
 MAX_LONG_TEXT = 2000
 IMAGE_WIDTH = 600
-IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+# The preview reads PNG and JPEG only, so a photo is kept only when its bytes are one.
+IMAGE_MAGIC = {b"\xff\xd8\xff": "jpg", b"\x89PNG\r\n\x1a\n": "png"}
 
 _CURRENCY = re.compile(r'Shopify\.currency\s*=\s*\{[^}]*"active"\s*:\s*"([A-Z]{3})"')
 _AMOUNT = re.compile(r"^\d+(\.\d{1,2})?$")
@@ -145,9 +146,9 @@ def add_shop(profile: dict, site: Site, store: str, home_html: str, limit: int =
         except FetchRefused as e:
             notes.append(f"photo not read: {e}")
             continue
-        ext = IMAGE_TYPES.get(pic.content_type.split(";")[0].strip().lower())
+        ext = next((e for magic, e in IMAGE_MAGIC.items() if pic.body.startswith(magic)), None)
         if not ext:
-            notes.append(f"photo not read: {url}: {pic.content_type or 'no type'}")
+            notes.append(f"photo not read: {url}: not a PNG or JPEG ({pic.content_type or 'no type'})")
             continue
         path = f"images/products/{i + 1}.{ext}"
         photos[path] = pic.body
