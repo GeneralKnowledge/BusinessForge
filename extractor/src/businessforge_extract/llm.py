@@ -175,9 +175,15 @@ _TIME = re.compile(
     r"|(?<![\d:.])(\d{2})(\d{2})(?![\d:.])")
 
 
+_UNIT = re.compile(r"\s*(minutes?|mins?|hours?|hrs?|h|%)(?![a-z])", re.I)
+_DURATION = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h)(?![a-z])", re.I)
+
+
 def _numbers(text: str) -> list[Decimal]:
-    """Every number in a text, with thousands commas removed."""
-    return [Decimal(n) for n in _NUMBER.findall(re.sub(r"(?<=\d),(?=\d{3})", "", text))]
+    """Every number in a text that could be a price: thousands commas removed, and
+    numbers followed by a time unit or % left out ("30 minutes" is not £30)."""
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
+    return [Decimal(m.group(0)) for m in _NUMBER.finditer(text) if not _UNIT.match(text, m.end())]
 
 
 def _times_in(quote: str) -> set[int]:
@@ -253,9 +259,10 @@ def _flat(s: str) -> str:
 
 def _duration_in_quote(minutes: int, quote: str) -> bool:
     q = quote.casefold()
-    numbers = _numbers(q)
-    if Decimal(minutes) in numbers or Decimal(minutes) / 60 in numbers:
-        return True
+    for m in _DURATION.finditer(q):  # a number counts only with its unit: "£60" is not 60 minutes
+        value = Decimal(m.group(1)) * (1 if m.group(2).startswith("m") else 60)
+        if value == minutes:
+            return True
     words = {30: ("half an hour", "half hour"), 60: ("an hour", "one hour"), 90: ("an hour and a half",)}
     return any(w in q for w in words.get(minutes, ()))
 
@@ -334,7 +341,7 @@ def check(answer: dict, pages: dict[str, tuple[str, str]]) -> Reading:
         if not value or c.get("kind") not in ("phone", "email", "address") or not quoted(c["kind"], c):
             continue
         if c["kind"] == "address":
-            shown = _flat(value) in _flat(c["quote"])
+            shown = bool(_flat(value)) and _flat(value) in _flat(c["quote"])
         else:
             shown = _squash(value).replace(" ", "") in _squash(c["quote"]).replace(" ", "")
         if not shown:

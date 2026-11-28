@@ -248,3 +248,18 @@ def test_home_page_links_and_entity_email_fill_gaps():
     add_page_facts(profile, "s2", other)
     assert profile["contact"]["email"] == {"value": "yard@example.com", "source": "s2", "method": "jsonld",
                                            "confidence": 0.95, "verified": False}
+
+
+def test_numbers_need_their_context():
+    pages = {"s1": ("https://e.com/", "Cut £60. Trim 30 minutes. Colour 1.5 hours")}
+    r = llm.check(one_service(duration_minutes=60, quote="Cut £60"), pages)
+    assert "duration_minutes" not in r.services[0]
+    r = llm.check(one_service(name="Trim", price_amount="30", currency="GBP", quote="Trim 30 minutes"), pages)
+    assert "price" not in r.services[0] and r.services[0]["name"] == "Trim"
+    r = llm.check(one_service(name="Trim", duration_minutes=30, quote="Trim 30 minutes"), pages)
+    assert r.services[0]["duration_minutes"] == 30
+    r = llm.check(one_service(name="Colour", duration_minutes=90, quote="Colour 1.5 hours"), pages)
+    assert r.services[0]["duration_minutes"] == 90
+    r = llm.check({"services": [], "hours": [], "contact": [
+        {"kind": "address", "value": "---", "source": "s1", "quote": "Cut £60"}]}, pages)
+    assert r.contact == [] and r.dropped
