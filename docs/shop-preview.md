@@ -24,6 +24,36 @@ Decided by Reuben on 2026-11-28. BusinessForge serves two markets: **service bus
 | Search, wishlist, basket, customer accounts | later |
 | Checkout | the merchant's existing Shopify store |
 
+## Match the store's look (theme matching)
+
+Reuben asked for this on 2026-11-28. The preview should take its look from the store's Shopify theme automatically, so the merchant recognises their own brand without anyone styling it by hand. It is part of Stage 1 (a recognisable Home) and Stage 2 (repeatable across stores).
+
+**What a Shopify storefront shows publicly** (read from the home page and its same-site stylesheets, through `fetch.py`):
+- **Which theme:** `Shopify.theme` in the page names the theme (for example Dawn) and its version. Online Store 2.0 themes share the same building blocks.
+- **Colours:** Dawn-family themes write their colour schemes as CSS variables in the page: `--color-background`, `--color-foreground`, `--color-button`, `--color-button-text`, links and badges, as `R,G,B`, one set per scheme.
+- **Type:** `--font-heading-family`, `--font-body-family`, their weights and scale.
+- **Shape:** `--buttons-radius`, `--inputs-radius`, card and media corner radii, and border widths.
+- **Logo and hero:** the header logo (`/cdn/shop/files/...`), the first image banner section, the favicon, and `og:image`.
+
+**What the profile gains** (all optional, each a `Field` with method `css` and its source):
+- `branding.background` and `branding.text`, plus the existing `primary` (buttons) and `accent` (links).
+- `branding.heading_font` and `branding.body_font`, recorded as a style (serif, sans, rounded, mono) as well as the family name.
+- `branding.corner_radius` in points.
+- `branding.theme`, the theme name and version, for the reviewer.
+- The logo and hero are downloaded like product photos (PNG or JPEG only).
+
+**How the preview applies it:**
+- The brand colours are used through the existing contrast check, which darkens or lightens them only as far as WCAG AA needs, in light and dark mode.
+- The fonts map to the nearest Apple system face (SF, New York, SF Rounded, SF Mono). We never download or bundle the store's font files, because theme fonts are licensed to the store, not to us.
+- The corner radius and button style feed the ForgeUI theme. SwiftUI still draws everything; no web view and no theme code is reused.
+
+**Rules:**
+- Only tokens are read: colours, font names and sizes. Never theme code, sections or copy beyond what a profile field holds.
+- A token that is missing stays empty, and the preview keeps ForgeUI's default. Nothing is guessed.
+- A theme with no CSS variables (an older or custom theme) falls back to the meta theme colour and the logo, which is today's behaviour.
+
+**How we'll know it works:** put a screenshot of the store's home page next to the preview's Home for each of the three test stores. Reuben judges "recognisably theirs" for each one. Then measure the time from address to finished preview.
+
 ## Two integration levels
 
 **Level 1: public catalogue** (built, `extractor/.../shop.py`)
