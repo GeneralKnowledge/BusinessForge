@@ -135,12 +135,31 @@ impl Service {
 
 /// A price as written on the site. The amount is kept as text so nothing is
 /// rounded on the way through.
+/// Current ISO 4217 currency codes (the list as amended to 2025), sorted. Precious
+/// metals, testing and "no currency" codes are left out: no service is priced in them.
+/// The extractor keeps a copy, which its tests compare against this list.
+pub const CURRENCIES: &[&str] = &[
+    "AED", "AFN", "ALL", "AMD", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT", "BHD",
+    "BIF", "BMD", "BND", "BOB", "BOV", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD", "CAD", "CDF",
+    "CHE", "CHF", "CHW", "CLF", "CLP", "CNY", "COP", "COU", "CRC", "CUP", "CVE", "CZK", "DJF",
+    "DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL", "GHS", "GIP",
+    "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF", "IDR", "ILS", "INR", "IQD", "IRR",
+    "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF", "KPW", "KRW", "KWD", "KYD", "KZT",
+    "LAK", "LBP", "LKR", "LRD", "LSL", "LYD", "MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP",
+    "MRU", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZN", "NAD", "NGN", "NIO", "NOK", "NPR",
+    "NZD", "OMR", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON", "RSD", "RUB",
+    "RWF", "SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SSP", "STN",
+    "SVC", "SYP", "SZL", "THB", "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH",
+    "UGX", "USD", "USN", "UYI", "UYU", "UYW", "UZS", "VED", "VES", "VND", "VUV", "WST", "XAF",
+    "XCD", "XCG", "XOF", "XPF", "YER", "ZAR", "ZMW", "ZWG",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Price {
     /// Digits with an optional point and two decimals, such as `45.00`.
     pub amount: String,
-    /// ISO 4217, such as `GBP`.
+    /// A current ISO 4217 currency code, such as `GBP` (see [`CURRENCIES`]).
     pub currency: String,
 }
 
@@ -332,12 +351,13 @@ impl Profile {
                         "must be digits with an optional two decimals",
                     );
                 }
-                if !(f.value.currency.len() == 3
-                    && f.value.currency.bytes().all(|b| b.is_ascii_uppercase()))
+                if CURRENCIES
+                    .binary_search(&f.value.currency.as_str())
+                    .is_err()
                 {
                     c.problem(
                         &format!("{p}.price.currency"),
-                        "must be a three-letter ISO 4217 code",
+                        "must be a current ISO 4217 currency code, such as GBP",
                     );
                 }
             }

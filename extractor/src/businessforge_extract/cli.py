@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from .discover import booking_links, pick_pages
@@ -89,18 +91,46 @@ def main(argv: list[str] | None = None) -> int:
             _, cut = llm.prompt(texts, args.category)
             notes += [f"cut to {llm.MAX_PAGE_CHARS} characters for the model: {sid}" for sid in cut]
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "pages").mkdir(exist_ok=True)
-    for sid, (url, text) in texts.items():
-        (args.out / "pages" / f"{sid}.txt").write_text(f"{url}\n\n{text}\n", encoding="utf-8")
-    (args.out / "profile.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     review = unverified_paths(profile)
     body = "".join(f"{p}\n" for p in review)
     if notes:
         body += "\n# notes\n" + "".join(f"{n}\n" for n in notes)
-    (args.out / "review.txt").write_text(body, encoding="utf-8")
+    try:
+        write_pack(args.out, profile, body, texts)
+    except FileExistsError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     print(f"wrote {args.out / 'profile.json'}; {len(texts)} pages read, {len(review)} values to review")
     return 0
+
+
+PACK_FILES = {"profile.json", "review.txt", "pages"}
+
+
+def write_pack(out: Path, profile: dict, review: str, texts: dict[str, tuple[str, str]]) -> None:
+    """Writes the whole pack to a new folder, then swaps it in, so a pack never mixes
+    evidence from two runs. An existing folder is replaced only if it holds a pack and
+    nothing else."""
+    if out.exists() and (not out.is_dir() or not {p.name for p in out.iterdir()} <= PACK_FILES):
+        raise FileExistsError(f"{out} exists and isn't a pack; choose another --out")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fresh = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+    try:
+        (fresh / "pages").mkdir()
+        for sid, (url, text) in texts.items():
+            (fresh / "pages" / f"{sid}.txt").write_text(f"{url}\n\n{text}\n", encoding="utf-8")
+        (fresh / "profile.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        (fresh / "review.txt").write_text(review, encoding="utf-8")
+        old = None
+        if out.exists():
+            old = out.with_name(f".{out.name}.old-{fresh.name.rsplit('.', 1)[-1]}")
+            out.rename(old)
+        fresh.rename(out)
+        if old:
+            shutil.rmtree(old)
+    except BaseException:
+        shutil.rmtree(fresh, ignore_errors=True)
+        raise
 
 
 if __name__ == "__main__":

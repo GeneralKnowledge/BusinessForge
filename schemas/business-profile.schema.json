@@ -539,7 +539,6 @@
       ]
     },
     "Price": {
-      "description": "A price as written on the site. The amount is kept as text so nothing is rounded on the way through.",
       "type": "object",
       "required": [
         "amount",
@@ -551,7 +550,7 @@
           "type": "string"
         },
         "currency": {
-          "description": "ISO 4217, such as `GBP`.",
+          "description": "A current ISO 4217 currency code, such as `GBP` (see [`CURRENCIES`]).",
           "type": "string"
         }
       },

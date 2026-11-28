@@ -211,8 +211,23 @@ def test_hours_need_the_day_and_the_right_half_of_the_day():
     assert hours("monday", "09:00", "17:00", "Open Saturday and Sunday 9am - 5pm.") == []
     assert hours("sunday", "09:00", "17:00", "Open Saturday and Sunday 9am - 5pm.")
     assert hours("saturday", "21:00", "17:00", "Open Saturday and Sunday 9am - 5pm.") == []  # 9am is not 21:00
-    assert hours("wednesday", "09:30", "17:30", "Mon-Fri 9.30 to 17:30")
+    assert hours("wednesday", "09:30", "17:30", "Mon-Fri 9.30 to 17:30")  # 24-hour quote
     assert hours("saturday", "09:30", "17:30", "Mon-Fri 9.30 to 17:30") == []
+
+
+def test_ambiguous_hours_are_dropped_not_guessed():
+    text = "Tuesday 9.30 - 5.30. Wednesday 10:00 - 18:00. Thursday 9 till 5pm. Friday 9am - 5.30"
+    page = {"s1": ("https://e.com/", text)}
+
+    def check(day, opens, closes, quote):
+        return llm.check({"services": [], "contact": [], "hours": [
+            {"day": day, "opens": opens, "closes": closes, "source": "s1", "quote": quote}]}, page)
+
+    r = check("tuesday", "09:30", "17:30", "Tuesday 9.30 - 5.30")
+    assert r.hours == [] and "doesn't say am or pm" in r.dropped[0]
+    assert check("wednesday", "10:00", "18:00", "Wednesday 10:00 - 18:00").hours
+    assert check("thursday", "09:00", "17:00", "Thursday 9 till 5pm").hours == []
+    assert check("friday", "09:00", "17:30", "Friday 9am - 5.30").hours == []
 
 
 def test_conflicts_compare_against_the_first_priced_entry():
@@ -271,3 +286,32 @@ def test_a_price_needs_a_currency_or_pence():
         pages = {"s1": ("https://e.com/", text)}
         r = llm.check(one_service(price_amount="2", currency="GBP", quote=text), pages)
         assert ("price" in r.services[0]) is kept, text
+
+
+def test_a_rerun_replaces_the_whole_pack(tmp_path):
+    from businessforge_extract.cli import write_pack
+    out = tmp_path / "pack"
+    pages = {f"s{i}": ("https://e.com/", "text") for i in (1, 2, 3)}
+    write_pack(out, {"name": "x"}, "", pages)
+    write_pack(out, {"name": "y"}, "", {"s1": pages["s1"]})
+    assert sorted(p.name for p in (out / "pages").iterdir()) == ["s1.txt"]
+    assert json.loads((out / "profile.json").read_text())["name"] == "y"
+    assert [p.name for p in tmp_path.iterdir()] == ["pack"]  # nothing left behind
+    other = tmp_path / "notes"
+    other.mkdir()
+    (other / "mine.txt").write_text("keep")
+    import pytest
+    with pytest.raises(FileExistsError):
+        write_pack(other, {}, "", pages)
+    assert (other / "mine.txt").read_text() == "keep"
+
+
+def test_currency_list_matches_the_crate():
+    import re
+    from businessforge_extract.currencies import CURRENCIES
+    rust = (Path(__file__).parents[2] / "crates/business-profile/src/lib.rs").read_text()
+    block = rust.split("pub const CURRENCIES: &[&str] = &[", 1)[1].split("];", 1)[0]
+    assert set(re.findall(r'"([A-Z]{3})"', block)) == CURRENCIES
+    pages = {"s1": ("https://e.com/", "Cut £20")}
+    r = llm.check(one_service(price_amount="20", currency="ABC", quote="Cut £20"), pages)
+    assert "price" not in r.services[0]

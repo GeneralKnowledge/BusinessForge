@@ -36,3 +36,5 @@ cargo test --workspace
 cargo run -p business-profile --bin export-schema -- --check schemas/business-profile.schema.json
 cd extractor && .venv/bin/pytest -q
 ```
+
+The tests are offline. One optional test makes a real model call on a made-up page (a few pence): `BF_LIVE_MODEL=1 ANTHROPIC_API_KEY=... .venv/bin/pytest -q tests/test_live_model.py`.

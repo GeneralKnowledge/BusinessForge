@@ -18,6 +18,8 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
+from .currencies import CURRENCIES
+
 DEFAULT_MODEL = "claude-opus-5-5"
 MAX_PAGE_CHARS = 60_000
 
@@ -186,41 +188,54 @@ def _numbers(text: str) -> list[Decimal]:
     return [Decimal(m.group(0)) for m in _NUMBER.finditer(text) if not _UNIT.match(text, m.end())]
 
 
-def _times_in(quote: str) -> set[int]:
-    """Every clock time a quote can mean, in minutes after midnight (0-1439).
+def _times_in(quote: str) -> tuple[set[int], set[int]]:
+    """The clock times a quote states, in minutes after midnight (0-1439), as
+    (certain, ambiguous).
 
-    "9.30" can mean 09:30 or 21:30; "5pm" means only 17:00; "1730" only 17:30.
+    A time is certain with am/pm ("5pm"), as a 24-hour time ("17:30", "09:30", "0930"),
+    as noon or midnight, or as "12". A quote that writes any time the 24-hour way is read
+    the 24-hour way throughout ("10:00 - 18:00"). Otherwise an hour from 1 to 11 with no
+    am/pm ("9", "9.30", "5.30") could be morning or evening, so it is ambiguous.
     """
     q = quote.casefold()
-    out: set[int] = set()
+    found: list[tuple[int, bool]] = []  # (minutes, certain on its own)
     for m in _TIME.finditer(q):
         if m.group(4):  # 0930, 1730
             h, mi = int(m.group(4)), int(m.group(5))
             if h <= 24 and mi <= 59:
-                out.add((h * 60 + mi) % 1440)
+                found.append(((h * 60 + mi) % 1440, True))
             continue
         h, mi, suffix = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").replace(".", "")
         if h > 24 or mi > 59:
             continue
         if suffix:
-            if not 1 <= h <= 12:
-                continue
-            h = (h % 12) + (12 if suffix == "pm" else 0)
-            out.add(h * 60 + mi)
+            if 1 <= h <= 12:
+                found.append((((h % 12) + (12 if suffix == "pm" else 0)) * 60 + mi, True))
+            continue
+        leading_zero = m.group(2) is not None and m.group(1).startswith("0")
+        found.append(((h * 60 + mi) % 1440, leading_zero or h == 0 or h >= 12))
+    twenty_four_style = any(
+        re.fullmatch(r"(0\d|1[3-9]|2[0-4])[:.]\d{2}", t) for t in re.findall(r"(?<![\d:.])\d{1,2}[:.]\d{2}", q))
+    certain: set[int] = set()
+    ambiguous: set[int] = set()
+    for minutes, sure in found:
+        if sure or twenty_four_style:
+            certain.add(minutes)
         else:
-            out.add((h * 60 + mi) % 1440)
-            if 1 <= h < 12:
-                out.add((h + 12) * 60 + mi)
+            ambiguous.update({minutes, minutes + 12 * 60})
     if "noon" in q or "midday" in q:
-        out.add(12 * 60)
+        certain.add(12 * 60)
     if "midnight" in q:
-        out.add(0)
-    return out
+        certain.add(0)
+    return certain, ambiguous - certain
 
 
-def _hour_in_quote(t: str, quote: str) -> bool:
-    """09:30 appears as 9:30, 9.30, 09:30, 0930 or 9.30am; 13:00 as 1pm, 1:00 or 13:00."""
-    return (int(t[:2]) * 60 + int(t[3:])) % 1440 in _times_in(quote)
+def _hour_in_quote(t: str, quote: str) -> str | None:
+    """"certain" when the quote states this time unambiguously, "ambiguous" when it could
+    be read as this time or 12 hours away, otherwise None."""
+    minutes = (int(t[:2]) * 60 + int(t[3:])) % 1440
+    certain, ambiguous = _times_in(quote)
+    return "certain" if minutes in certain else "ambiguous" if minutes in ambiguous else None
 
 
 _DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -314,7 +329,7 @@ def check(answer: dict, pages: dict[str, tuple[str, str]]) -> Reading:
         if s.get("price_amount") is not None:
             amount, currency = _amount(s.get("price_amount")), (s.get("currency") or "").upper()
             signs = _CURRENCY_SIGNS.get(currency, (currency.casefold(),))
-            if not amount or not re.fullmatch(r"[A-Z]{3}", currency):
+            if not amount or currency not in CURRENCIES:
                 out.dropped.append(f"price of {name!r}: {s.get('price_amount')!r} {currency!r} is not a price")
             elif Decimal(amount) not in _numbers(quote):
                 out.dropped.append(f"price of {name!r}: {amount} is not in its quote")
@@ -346,8 +361,12 @@ def check(answer: dict, pages: dict[str, tuple[str, str]]) -> Reading:
         if not _day_in_quote(h["day"], h["quote"]):
             out.dropped.append(f"hours {h['day']}: the day is not in its quote")
             continue
-        if not (_hour_in_quote(opens, h["quote"]) and _hour_in_quote(closes, h["quote"])):
+        shown = {_hour_in_quote(opens, h["quote"]), _hour_in_quote(closes, h["quote"])}
+        if None in shown:
             out.dropped.append(f"hours {h['day']}: {opens}-{closes} not in its quote")
+            continue
+        if "ambiguous" in shown:  # a person reads the page rather than the checker guessing
+            out.dropped.append(f"hours {h['day']}: {opens}-{closes} is a guess, the quote doesn't say am or pm")
             continue
         out.hours.append({"day": h["day"], "opens": opens, "closes": closes, "source": h["source"]})
 

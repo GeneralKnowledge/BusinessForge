@@ -169,3 +169,14 @@ fn midnight_is_only_a_closing_time() {
     let json = EXAMPLE.replace("\"closes\": \"17:00\"", "\"closes\": \"24:00\"");
     assert!(Profile::from_json(&json).is_ok());
 }
+
+#[test]
+fn currency_must_be_a_real_code() {
+    assert!(business_profile::CURRENCIES.windows(2).all(|w| w[0] < w[1]));
+    let mut p = example();
+    let price = p.services[1].price.as_mut().unwrap();
+    price.value.currency = "ABC".into();
+    assert!(problems(&p).iter().any(|m| m.contains("ISO 4217")));
+    p.services[1].price.as_mut().unwrap().value.currency = "EUR".into();
+    assert!(problems(&p).is_empty());
+}
