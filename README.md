@@ -2,4 +2,37 @@
 
 Turn a local business's public presence into a verified business profile, and show the business a native iPhone preview of its own app, built on [ixOS](https://github.com/GeneralKnowledge/ixOS).
 
-The specification is [ixOS docs/research/business-to-app.md](https://github.com/GeneralKnowledge/ixOS/blob/main/docs/research/business-to-app.md). Until the sales test (milestone M2) passes, this repository holds only the profile schema, the extraction tool and docs.
+The specification is [ixOS docs/research/business-to-app.md](https://github.com/GeneralKnowledge/ixOS/blob/main/docs/research/business-to-app.md); [docs/spec.md](docs/spec.md) is this repository's summary of it. Until the sales test (milestone M2) passes, this repository holds only:
+
+| Path | What |
+|---|---|
+| `crates/business-profile` | The profile schema (version 0) in Rust: types, the validation rules, `export-schema` and `validate-profile` |
+| `schemas/business-profile.schema.json` | The JSON Schema exported from the crate. Generated; never edit it by hand |
+| `extractor/` | `businessforge-extract`: drafts a profile from a website's home page (Python) |
+| `fixtures/` | Made-up example profiles. Never a real business |
+| `docs/` | The spec summary and decisions |
+
+No server, database, dashboard or integrations until the gate. The iPhone preview lives in ixOS (`examples/business-preview`, hosted by Device Lab) and depends on `business-profile` by git.
+
+## Using it
+
+```bash
+# Draft a profile (nothing in it is verified)
+cd extractor && python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
+.venv/bin/businessforge-extract https://example.com/ --category riding_school --out /mnt/project-files/businessforge/packs/example
+
+# Check it against every rule, and list what a person must still review
+cargo run -p business-profile --bin validate-profile -- /mnt/project-files/businessforge/packs/example/profile.json
+```
+
+Packs of real businesses hold their content and staff details: keep them in the project's files, never in this repository (`packs/` is ignored).
+
+## Checking your work
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p business-profile --bin export-schema -- --check schemas/business-profile.schema.json
+cd extractor && .venv/bin/pytest -q
+```

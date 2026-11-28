@@ -1,0 +1,587 @@
+//! The business profile, version 0.
+//!
+//! One JSON document per business. Every value carries where it came from
+//! (`source`, an id in [`Profile::sources`]), how it was found (`method`) and
+//! whether a person has checked it (`verified`). The extractor writes it, a
+//! person reviews it, and the iPhone preview reads it.
+//!
+//! The rules live here, in [`Profile::validate`], so the extractor (through the
+//! exported JSON Schema plus this check) and the phone agree on what a valid
+//! profile is. See `docs/spec.md`.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// The `schema` value every version-0 profile carries.
+pub const SCHEMA_ID: &str = "business-profile/0";
+
+/// Longest name, tagline or title, in characters.
+pub const MAX_SHORT_TEXT: usize = 120;
+/// Longest description or note, in characters.
+pub const MAX_LONG_TEXT: usize = 2000;
+
+/// One business, as the preview will show it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// Always `business-profile/0` for this version.
+    pub schema: String,
+    /// A stable, lowercase id made of letters, digits and dashes.
+    pub id: String,
+    pub category: Category,
+    pub name: Field<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagline: Option<Field<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Field<String>>,
+    #[serde(default)]
+    pub branding: Branding,
+    #[serde(default)]
+    pub services: Vec<Service>,
+    #[serde(default)]
+    pub contact: Contact,
+    /// Opening hours, one entry per period.
+    #[serde(default)]
+    pub hours: Vec<Field<OpeningPeriod>>,
+    #[serde(default)]
+    pub actions: Actions,
+    /// Every page or file a value came from, by id.
+    pub sources: BTreeMap<String, Source>,
+    pub preview: Preview,
+}
+
+/// The kind of business. It picks the template's vocabulary and optional screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    RidingSchool,
+    HairAndBeauty,
+    Trades,
+    ProfessionalServices,
+    Other,
+}
+
+/// A value with its provenance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Field<T> {
+    pub value: T,
+    /// An id in [`Profile::sources`].
+    pub source: String,
+    pub method: Method,
+    /// The extractor's confidence, 0 to 1. Not a calibrated probability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    /// True only once a person has checked the value.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// How a value was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    /// schema.org JSON-LD on the page.
+    Jsonld,
+    /// Open Graph or other meta tags.
+    Meta,
+    /// Read from the page's HTML.
+    Html,
+    /// Read from a stylesheet or the web manifest.
+    Css,
+    /// Filled in by a language model from page text.
+    Llm,
+    /// Typed in by a person.
+    Manual,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Branding {
+    /// `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<Field<String>>,
+    /// `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<Field<String>>,
+    /// A path inside the profile pack, such as `images/logo.png`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<Field<String>>,
+    /// A path inside the profile pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hero: Option<Field<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub name: Field<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<Field<Price>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_minutes: Option<Field<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Field<String>>,
+}
+
+impl Service {
+    /// The price the preview may show: only a verified one.
+    pub fn shown_price(&self) -> Option<&Price> {
+        self.price.as_ref().filter(|p| p.verified).map(|p| &p.value)
+    }
+}
+
+/// A price as written on the site. The amount is kept as text so nothing is
+/// rounded on the way through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Price {
+    /// Digits with an optional point and two decimals, such as `45.00`.
+    pub amount: String,
+    /// ISO 4217, such as `GBP`.
+    pub currency: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Contact {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<Field<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<Field<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<Field<String>>,
+    #[serde(default)]
+    pub social: Vec<Field<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningPeriod {
+    pub day: Weekday,
+    /// `HH:MM`, 24-hour.
+    pub opens: String,
+    /// `HH:MM`, 24-hour.
+    pub closes: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Actions {
+    /// The primary action: book, ask for a quote, enquire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book: Option<Action>,
+}
+
+/// Something the app can do for a customer. Version 0 has no way to say
+/// "the app makes the booking": only opening the business's own page or
+/// contacting it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    pub kind: ActionKind,
+    /// An `https` URL for `link`; a `tel:` or `mailto:` URL for `contact`.
+    pub value: String,
+    pub source: String,
+    pub method: Method,
+    #[serde(default)]
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionKind {
+    /// Opens the business's own page in an in-app browser.
+    Link,
+    /// Calls or emails the business.
+    Contact,
+    /// An authorised integration. Refused in version 0.
+    Live,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    /// The `https` page or file.
+    pub url: String,
+    /// When it was fetched, RFC 3339 in UTC.
+    pub fetched: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Preview {
+    pub status: PreviewStatus,
+    pub consent: Consent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewStatus {
+    /// Made without the business; the app labels every screen
+    /// "Concept preview, not an official app".
+    Concept,
+    /// The business has agreed to the content.
+    Approved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Consent {
+    None,
+    /// Written permission to use the business's branding and content.
+    Written,
+}
+
+/// Why a profile is not valid. `path` names the field, as in `services[0].price`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub path: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path, self.message)
+    }
+}
+
+impl Profile {
+    /// Parses and validates a profile.
+    pub fn from_json(json: &str) -> Result<Profile, Vec<Problem>> {
+        let profile: Profile = serde_json::from_str(json).map_err(|e| {
+            vec![Problem {
+                path: "$".into(),
+                message: format!("not a version 0 profile: {e}"),
+            }]
+        })?;
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    /// Every rule the JSON Schema can't express. Returns all problems at once.
+    pub fn validate(&self) -> Result<(), Vec<Problem>> {
+        let mut c = Checker {
+            sources: &self.sources,
+            problems: Vec::new(),
+        };
+
+        if self.schema != SCHEMA_ID {
+            c.problem("schema", format!("must be {SCHEMA_ID}"));
+        }
+        if !valid_id(&self.id) {
+            c.problem("id", "must be 1 to 64 lowercase letters, digits and dashes");
+        }
+
+        c.text("name", &self.name, MAX_SHORT_TEXT);
+        if let Some(f) = &self.tagline {
+            c.text("tagline", f, MAX_SHORT_TEXT);
+        }
+        if let Some(f) = &self.description {
+            c.text("description", f, MAX_LONG_TEXT);
+        }
+
+        for (path, f) in [
+            ("branding.primary", &self.branding.primary),
+            ("branding.accent", &self.branding.accent),
+        ] {
+            if let Some(f) = f {
+                c.field(path, f);
+                if !valid_colour(&f.value) {
+                    c.problem(path, "must be #RRGGBB");
+                }
+            }
+        }
+        for (path, f) in [
+            ("branding.logo", &self.branding.logo),
+            ("branding.hero", &self.branding.hero),
+        ] {
+            if let Some(f) = f {
+                c.field(path, f);
+                if !valid_pack_path(&f.value) {
+                    c.problem(
+                        path,
+                        "must be a relative path inside the pack, such as images/logo.png",
+                    );
+                }
+            }
+        }
+
+        for (i, s) in self.services.iter().enumerate() {
+            let p = format!("services[{i}]");
+            c.text(&format!("{p}.name"), &s.name, MAX_SHORT_TEXT);
+            if let Some(f) = &s.price {
+                c.field(&format!("{p}.price"), f);
+                if !valid_amount(&f.value.amount) {
+                    c.problem(
+                        &format!("{p}.price.amount"),
+                        "must be digits with an optional two decimals",
+                    );
+                }
+                if !(f.value.currency.len() == 3
+                    && f.value.currency.bytes().all(|b| b.is_ascii_uppercase()))
+                {
+                    c.problem(
+                        &format!("{p}.price.currency"),
+                        "must be a three-letter ISO 4217 code",
+                    );
+                }
+            }
+            if let Some(f) = &s.duration_minutes {
+                c.field(&format!("{p}.duration_minutes"), f);
+                if f.value == 0 || f.value > 24 * 60 {
+                    c.problem(&format!("{p}.duration_minutes"), "must be 1 to 1440");
+                }
+            }
+            if let Some(f) = &s.notes {
+                c.text(&format!("{p}.notes"), f, MAX_LONG_TEXT);
+            }
+        }
+
+        if let Some(f) = &self.contact.phone {
+            c.text("contact.phone", f, 40);
+        }
+        if let Some(f) = &self.contact.email {
+            c.text("contact.email", f, 254);
+            if !f.value.contains('@') {
+                c.problem("contact.email", "must be an email address");
+            }
+        }
+        if let Some(f) = &self.contact.address {
+            c.text("contact.address", f, 300);
+        }
+        for (i, f) in self.contact.social.iter().enumerate() {
+            let p = format!("contact.social[{i}]");
+            c.field(&p, f);
+            if !f.value.starts_with("https://") {
+                c.problem(&p, "must be an https URL");
+            }
+        }
+
+        for (i, f) in self.hours.iter().enumerate() {
+            let p = format!("hours[{i}]");
+            c.field(&p, f);
+            match (minutes(&f.value.opens), minutes(&f.value.closes)) {
+                (Some(o), Some(cl)) if o < cl => {}
+                (Some(_), Some(_)) => c.problem(&p, "must open before it closes"),
+                _ => c.problem(&p, "times must be HH:MM"),
+            }
+        }
+
+        if let Some(a) = &self.actions.book {
+            c.source("actions.book", &a.source);
+            match a.kind {
+                ActionKind::Link if !a.value.starts_with("https://") => {
+                    c.problem("actions.book", "a link must be an https URL")
+                }
+                ActionKind::Contact
+                    if !(a.value.starts_with("tel:") || a.value.starts_with("mailto:")) =>
+                {
+                    c.problem("actions.book", "a contact must be a tel: or mailto: URL")
+                }
+                ActionKind::Live => c.problem(
+                    "actions.book",
+                    "live actions need an authorised integration and are not in version 0",
+                ),
+                _ => {}
+            }
+        }
+
+        for (id, s) in &self.sources {
+            let p = format!("sources.{id}");
+            if !s.url.starts_with("https://") && !s.url.starts_with("http://") {
+                c.problem(&p, "url must be http or https");
+            }
+            if !looks_like_utc_timestamp(&s.fetched) {
+                c.problem(
+                    &p,
+                    "fetched must be an RFC 3339 UTC time such as 2026-11-28T10:00:00Z",
+                );
+            }
+        }
+
+        if self.preview.status == PreviewStatus::Approved
+            && self.preview.consent != Consent::Written
+        {
+            c.problem("preview", "an approved preview needs written consent");
+        }
+
+        if c.problems.is_empty() {
+            Ok(())
+        } else {
+            Err(c.problems)
+        }
+    }
+
+    /// Values a person still has to check, by path.
+    pub fn unverified(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut note = |path: String, verified: bool| {
+            if !verified {
+                out.push(path);
+            }
+        };
+        note("name".into(), self.name.verified);
+        if let Some(f) = &self.tagline {
+            note("tagline".into(), f.verified);
+        }
+        if let Some(f) = &self.description {
+            note("description".into(), f.verified);
+        }
+        for (path, f) in [
+            ("branding.primary", &self.branding.primary),
+            ("branding.accent", &self.branding.accent),
+            ("branding.logo", &self.branding.logo),
+            ("branding.hero", &self.branding.hero),
+        ] {
+            if let Some(f) = f {
+                note(path.into(), f.verified);
+            }
+        }
+        for (i, s) in self.services.iter().enumerate() {
+            note(format!("services[{i}].name"), s.name.verified);
+            if let Some(f) = &s.price {
+                note(format!("services[{i}].price"), f.verified);
+            }
+            if let Some(f) = &s.duration_minutes {
+                note(format!("services[{i}].duration_minutes"), f.verified);
+            }
+            if let Some(f) = &s.notes {
+                note(format!("services[{i}].notes"), f.verified);
+            }
+        }
+        for (path, f) in [
+            ("contact.phone", &self.contact.phone),
+            ("contact.email", &self.contact.email),
+            ("contact.address", &self.contact.address),
+        ] {
+            if let Some(f) = f {
+                note(path.into(), f.verified);
+            }
+        }
+        for (i, f) in self.contact.social.iter().enumerate() {
+            note(format!("contact.social[{i}]"), f.verified);
+        }
+        for (i, f) in self.hours.iter().enumerate() {
+            note(format!("hours[{i}]"), f.verified);
+        }
+        if let Some(a) = &self.actions.book {
+            note("actions.book".into(), a.verified);
+        }
+        out
+    }
+}
+
+/// The JSON Schema for a version-0 profile, as committed in `schemas/`.
+pub fn json_schema() -> String {
+    let schema = schemars::schema_for!(Profile);
+    let mut s = serde_json::to_string_pretty(&schema).expect("schema serialises");
+    s.push('\n');
+    s
+}
+
+struct Checker<'a> {
+    sources: &'a BTreeMap<String, Source>,
+    problems: Vec<Problem>,
+}
+
+impl Checker<'_> {
+    fn problem(&mut self, path: &str, message: impl Into<String>) {
+        self.problems.push(Problem {
+            path: path.into(),
+            message: message.into(),
+        });
+    }
+
+    fn source(&mut self, path: &str, id: &str) {
+        if !self.sources.contains_key(id) {
+            self.problem(path, format!("source {id:?} is not in sources"));
+        }
+    }
+
+    fn field<T>(&mut self, path: &str, f: &Field<T>) {
+        self.source(path, &f.source);
+        if let Some(conf) = f.confidence {
+            if !(0.0..=1.0).contains(&conf) {
+                self.problem(path, "confidence must be between 0 and 1");
+            }
+        }
+    }
+
+    fn text(&mut self, path: &str, f: &Field<String>, max: usize) {
+        self.field(path, f);
+        let len = f.value.chars().count();
+        if f.value.trim().is_empty() {
+            self.problem(path, "must not be empty");
+        } else if len > max {
+            self.problem(path, format!("must be at most {max} characters"));
+        }
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn valid_colour(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn valid_pack_path(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('/')
+        && !s.contains('\\')
+        && s.split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn valid_amount(s: &str) -> bool {
+    let (whole, frac) = match s.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (s, None),
+    };
+    !whole.is_empty()
+        && whole.bytes().all(|b| b.is_ascii_digit())
+        && frac.is_none_or(|f| f.len() == 2 && f.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn minutes(hhmm: &str) -> Option<u32> {
+    let (h, m) = hhmm.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 {
+        return None;
+    }
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    // 24:00 is allowed as a closing time.
+    (h < 24 && m < 60 || h == 24 && m == 0).then_some(h * 60 + m)
+}
+
+fn looks_like_utc_timestamp(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 20
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && b[19] == b'Z'
+        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
+            .iter()
+            .all(|&i| b[i].is_ascii_digit())
+}
