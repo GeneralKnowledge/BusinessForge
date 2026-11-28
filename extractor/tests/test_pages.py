@@ -317,3 +317,24 @@ def test_currency_list_matches_the_crate():
     pages = {"s1": ("https://e.com/", "Cut £20")}
     r = llm.check(one_service(price_amount="20", currency="ABC", quote="Cut £20"), pages)
     assert "price" not in r.services[0]
+
+
+def test_a_saved_answer_goes_through_the_same_checks(tmp_path, monkeypatch):
+    html = {"Content-Type": "text/html"}
+    monkeypatch.setattr(Site, "__init__", fake_site({
+        "https://example.com/robots.txt": (404, {}, b""),
+        "https://example.com/": (200, html, HOME),
+        "https://example.com/lessons": (200, html, LESSONS),
+        "https://example.com/contact-us": (200, html, CONTACT),
+    }))
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no API call")))
+    saved = answer()
+    saved["services"].append({"name": "Hack", "price_amount": "25.00", "currency": "GBP", "duration_minutes": None,
+                              "notes": None, "source": "s2", "quote": "Hack £25"})
+    (tmp_path / "answer.json").write_text(json.dumps(saved))
+    out = tmp_path / "pack"
+    assert cli.main(["https://example.com/", "--out", str(out), "--answer", str(tmp_path / "answer.json")]) == 0
+    profile = json.loads((out / "profile.json").read_text())
+    assert [s["name"]["value"] for s in profile["services"]] == ["Private lesson (30 minutes)", "Group lesson"]
+    review = (out / "review.txt").read_text()
+    assert "not from the API" in review and "'Hack': quote not found" in review

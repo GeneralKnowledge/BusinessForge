@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pages", type=int, default=8, help="most same-site pages to read after the home page")
     ap.add_argument("--llm", action="store_true", help="read services, prices and hours with a language model")
     ap.add_argument("--model", default=None, help="model for --llm (default: the extractor's choice)")
+    ap.add_argument("--answer", type=Path, default=None,
+                    help="use a model answer saved as JSON (the --llm schema) instead of calling the API; "
+                         "it goes through the same checks")
     args = ap.parse_args(argv)
 
     site = Site(root=args.url, delay=args.delay, page_budget=DEFAULT_PAGE_BUDGET)
@@ -76,11 +79,15 @@ def main(argv: list[str] | None = None) -> int:
             add_booking(profile, sid, link)
             notes.append(f"booking provider: {provider} ({link}, linked from {sid})")
 
-    if args.llm:
+    if args.llm or args.answer:
         from . import llm
 
         try:
-            answer = llm.ask(texts, args.category, model=args.model or llm.DEFAULT_MODEL)
+            if args.answer:
+                answer = json.loads(args.answer.read_text(encoding="utf-8"))
+                notes.append(f"model answer read from {args.answer.name}, not from the API")
+            else:
+                answer = llm.ask(texts, args.category, model=args.model or llm.DEFAULT_MODEL)
         except Exception as e:  # the draft without the model is still useful
             notes.append(f"language model step failed: {type(e).__name__}: {e}")
         else:
