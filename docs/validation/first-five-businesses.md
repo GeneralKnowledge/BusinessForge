@@ -32,6 +32,10 @@ Each run read the home page plus up to 8 same-site pages that discovery picked (
 
 Run 3 dropped 10 correct values through over-strict checks (a hyphenated service name, an email written "[at]", "Open 24/7") and read one page twice (with and without "www"). c573a23 fixed these, and run 3b keeps them. One service on E was dropped in 3b only because the saved answer cited a page number from before the duplicate page was removed; a fresh reading cites the right page.
 
+## Run 4 (refetch)
+
+28 November 2026, extractor c18b130: the five sites fetched again, with the run 3 readings reused. The sites served the same pages and every result matched run 3b. Each site took 7 to 34 seconds. Two values were dropped only because the old readings no longer fit (a service on E whose page number moved, an address on D that the reading had reworded). A fresh reading wasn't done: it would recover those two values and change no conclusion.
+
 ## Not measured yet
 
 - **Review time.** The acceptance test needs a person to review each profile against its site, timed. None has been done.
