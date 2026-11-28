@@ -1,18 +1,27 @@
 """Polite, guarded fetching.
 
 Rules: https or http only, ports 80 and 443 only, no private, loopback, link-local
-or metadata addresses (checked again on every redirect), robots.txt obeyed, a size
-cap on every response, a page budget and a delay between requests to one site.
+or metadata addresses. The host is resolved once, the addresses are checked, and the
+connection goes to a checked address (the hostname is kept for the Host header, SNI
+and certificate checks), so a second DNS answer can't redirect the request.
+
+Redirects are followed by hand, one hop at a time, and each hop goes through the
+same policy as a first request: address check, same site (or its www twin),
+robots.txt for that host, the page budget and the delay. Every body is read with
+a size cap, redirect bodies included.
+
+robots.txt: a 4xx answer means no rules (crawl allowed); a 5xx answer or a network
+failure stops the fetch and is not cached, so a later attempt retries (RFC 9309).
 """
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import socket
+import ssl
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import urllib.robotparser
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -22,10 +31,11 @@ MAX_BYTES = 2 * 1024 * 1024
 TIMEOUT_SECONDS = 15
 DEFAULT_DELAY_SECONDS = 3.0
 DEFAULT_PAGE_BUDGET = 20
+MAX_REDIRECTS = 5
 
 
 class FetchRefused(Exception):
-    """The URL breaks a fetching rule; nothing was requested."""
+    """The URL breaks a fetching rule, or robots.txt couldn't be read; nothing more was requested."""
 
 
 @dataclass
@@ -36,12 +46,23 @@ class Page:
     body: bytes
 
 
+@dataclass
+class Response:
+    status: int
+    headers: http.client.HTTPMessage
+    body: bytes
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def check_url(url: str, resolve=socket.getaddrinfo) -> None:
-    """Refuses URLs that could reach anything but a public web server."""
+def check_url(url: str, resolve=None) -> str:
+    """Refuses URLs that could reach anything but a public web server.
+
+    Returns the checked address to connect to.
+    """
+    resolve = resolve or socket.getaddrinfo
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https"):
         raise FetchRefused(f"scheme {parts.scheme!r} is not http or https")
@@ -50,43 +71,70 @@ def check_url(url: str, resolve=socket.getaddrinfo) -> None:
     host = parts.hostname
     if not host:
         raise FetchRefused("no host")
-    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as e:
+        raise FetchRefused(f"bad port: {e}") from e
     if port not in (80, 443):
         raise FetchRefused(f"port {port} is refused")
     try:
         infos = resolve(host, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as e:
         raise FetchRefused(f"can't resolve {host}: {e}") from e
+    if not infos:
+        raise FetchRefused(f"can't resolve {host}")
     for info in infos:
         addr = ipaddress.ip_address(info[4][0])
         if not addr.is_global or addr.is_multicast:
             raise FetchRefused(f"{host} resolves to a non-public address")
+    return infos[0][4][0]
 
 
-class _GuardedRedirects(urllib.request.HTTPRedirectHandler):
-    max_redirections = 5
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host: str, address: str, **kw):
+        super().__init__(host, **kw)
+        self._address = address
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        check_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-_opener = urllib.request.build_opener(_GuardedRedirects())
+    def connect(self):
+        self.sock = socket.create_connection((self._address, self.port), self.timeout)
 
 
-def _get(url: str) -> Page:
-    check_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with _opener.open(req, timeout=TIMEOUT_SECONDS) as resp:
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host: str, address: str, **kw):
+        super().__init__(host, context=ssl.create_default_context(), **kw)
+        self._address = address
+
+    def connect(self):
+        sock = socket.create_connection((self._address, self.port), self.timeout)
+        # SNI and certificate verification use the hostname, not the address.
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+def _request(url: str) -> Response:
+    """One GET, no redirects followed, body capped at MAX_BYTES."""
+    address = check_url(url)
+    parts = urllib.parse.urlsplit(url)
+    cls = _PinnedHTTPSConnection if parts.scheme == "https" else _PinnedHTTPConnection
+    conn = cls(parts.hostname, address, port=parts.port, timeout=TIMEOUT_SECONDS)
+    path = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
+    try:
+        conn.request("GET", path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
+        resp = conn.getresponse()
         body = resp.read(MAX_BYTES + 1)
         if len(body) > MAX_BYTES:
             raise FetchRefused(f"{url} is larger than {MAX_BYTES} bytes")
-        return Page(
-            url=resp.geturl(),
-            fetched=utc_now(),
-            content_type=resp.headers.get("Content-Type", ""),
-            body=body,
-        )
+        return Response(resp.status, resp.headers, body)
+    finally:
+        conn.close()
+
+
+def _same_site(a: str, b: str) -> bool:
+    """True for the same host, or a host and its www twin."""
+
+    def bare(h: str) -> str:
+        return h.removeprefix("www.")
+
+    return bare(a.lower()) == bare(b.lower())
 
 
 @dataclass
@@ -97,8 +145,13 @@ class Site:
     page_budget: int = DEFAULT_PAGE_BUDGET
     delay: float = DEFAULT_DELAY_SECONDS
     fetched: list[Page] = field(default_factory=list)
-    _robots: urllib.robotparser.RobotFileParser | None = None
+    _robots: dict[str, urllib.robotparser.RobotFileParser] = field(default_factory=dict)
+    _requests: int = 0
     _last: float = 0.0
+    _request = staticmethod(_request)
+
+    def _host(self) -> str:
+        return urllib.parse.urlsplit(self.root).hostname or ""
 
     def _wait(self) -> None:
         gap = time.monotonic() - self._last
@@ -106,28 +159,53 @@ class Site:
             time.sleep(self.delay - gap)
         self._last = time.monotonic()
 
+    def _send(self, url: str) -> Response:
+        if self._requests >= self.page_budget:
+            raise FetchRefused(f"request budget of {self.page_budget} used")
+        self._requests += 1
+        self._wait()
+        return self._request(url)
+
     def _allowed(self, url: str) -> bool:
-        if self._robots is None:
-            parts = urllib.parse.urlsplit(self.root)
-            robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
-            self._robots = urllib.robotparser.RobotFileParser()
+        parts = urllib.parse.urlsplit(url)
+        key = f"{parts.scheme}://{parts.netloc}"
+        robots = self._robots.get(key)
+        if robots is None:
+            robots = urllib.robotparser.RobotFileParser()
             try:
-                self._wait()
-                page = _get(robots_url)
-                self._robots.parse(page.body.decode("utf-8", "replace").splitlines())
-            except (urllib.error.HTTPError, urllib.error.URLError, FetchRefused):
-                # No readable robots.txt: allowed, as crawlers conventionally treat it.
-                self._robots.parse([])
-        return self._robots.can_fetch(USER_AGENT, url)
+                resp = self._send(f"{key}/robots.txt")
+            except OSError as e:
+                raise FetchRefused(f"couldn't read robots.txt for {parts.netloc}: {e}") from e
+            if 200 <= resp.status < 300:
+                robots.parse(resp.body.decode("utf-8", "replace").splitlines())
+            elif 300 <= resp.status < 500:
+                # Unavailable (including a redirect we don't follow for robots.txt): no rules.
+                robots.parse([])
+            else:
+                raise FetchRefused(f"robots.txt for {parts.netloc} answered {resp.status}; try later")
+            self._robots[key] = robots
+        return robots.can_fetch(USER_AGENT, url)
 
     def get(self, url: str) -> Page:
-        if urllib.parse.urlsplit(url).netloc != urllib.parse.urlsplit(self.root).netloc:
-            raise FetchRefused("only pages on the business's own site are fetched")
-        if len(self.fetched) >= self.page_budget:
-            raise FetchRefused(f"page budget of {self.page_budget} used")
-        if not self._allowed(url):
-            raise FetchRefused(f"robots.txt disallows {url}")
-        self._wait()
-        page = _get(url)
-        self.fetched.append(page)
-        return page
+        for _ in range(MAX_REDIRECTS + 1):
+            host = urllib.parse.urlsplit(url).hostname or ""
+            if not _same_site(host, self._host()):
+                raise FetchRefused("only pages on the business's own site are fetched")
+            if not self._allowed(url):
+                raise FetchRefused(f"robots.txt disallows {url}")
+            try:
+                resp = self._send(url)
+            except (OSError, http.client.HTTPException) as e:
+                raise FetchRefused(f"couldn't fetch {url}: {e}") from e
+            if resp.status in (301, 302, 303, 307, 308):
+                location = resp.headers.get("Location")
+                if not location:
+                    raise FetchRefused(f"{url} redirected without a Location")
+                url = urllib.parse.urljoin(url, location)
+                continue
+            if not 200 <= resp.status < 300:
+                raise FetchRefused(f"{url} answered {resp.status}")
+            page = Page(url, utc_now(), resp.headers.get("Content-Type", ""), resp.body)
+            self.fetched.append(page)
+            return page
+        raise FetchRefused(f"more than {MAX_REDIRECTS} redirects")

@@ -26,13 +26,14 @@ Defined in `crates/business-profile`; JSON Schema in `schemas/`. Every value is 
 - `source` is an id in `sources` (the page and when it was fetched). Every id must resolve.
 - `method` is how it was found: `jsonld`, `meta`, `html`, `css`, `llm`, `manual`.
 - `verified` is true only once a person has checked it. The preview hides unverified prices.
-- Actions are `link` (opens the business's own https page) or `contact` (`tel:`, `mailto:`). `live` is refused in version 0: nothing the app shows pretends to be a booking system.
+- Actions are `link` (an https page the business's own site links to: its own page or its booking provider's; the action's `source` is the business page that links there, and a person verifies it) or `contact` (`tel:`, `mailto:`). `live` is refused in version 0: nothing the app shows pretends to be a booking system.
 - `preview.status` is `concept` until the business gives written consent (`approved` requires `consent: written`).
 
 ## Extraction
 
-1. **Fetch** (done): the home page, obeying robots.txt, public addresses only (checked again on each redirect), ports 80 and 443, 2 MB cap, 20-page budget, 3 seconds between requests.
-2. **Read what is structured** (done): schema.org JSON-LD (name, phone, email, address, sameAs, opening hours), meta tags (description, theme colour), title.
+1. **Fetch** (done): the home page, obeying robots.txt, public addresses only, ports 80 and 443, 2 MB cap on every body, 20-request budget, 3 seconds between requests. The host is resolved once and the connection goes to that checked address (no DNS rebinding). Redirects are followed by hand and each hop goes through the same policy (same site or its www twin, that host's robots.txt, budget, delay). A robots.txt 5xx or network failure stops the fetch.
+   The extractor connects directly, so it needs a machine with ordinary internet access (the laptop), not a cloud session behind a proxy.
+2. **Read what is structured** (done): schema.org JSON-LD in any type form (`LocalBusiness`, `schema:LocalBusiness`, full URL), nested `@graph`, business subtypes such as `Plumber`, the most detailed entity when several are present (name, phone, email, address, sameAs, opening hours including comma-separated days), meta tags (description, theme colour), title.
 3. **Draft** (done): a profile with every value unverified, plus `review.txt` listing them.
 4. **Next:** follow a few same-site links (services, prices, contact, booking), detect the booking provider, download the logo, and have a language model fill services and prices from page text, citing the page for every value and leaving gaps empty. Conflicting values (two prices for one lesson) are flagged, never resolved silently.
 5. **Review:** a person checks every value and sets `verified`. Measure the minutes.

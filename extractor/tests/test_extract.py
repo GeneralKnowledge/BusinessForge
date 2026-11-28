@@ -90,3 +90,120 @@ def test_private_addresses_refused(addr):
 
 def test_public_address_allowed():
     check_url("https://example.com/", resolve=fake_resolve("93.184.216.34"))
+
+
+def test_comma_separated_days():
+    periods = opening_periods({"openingHours": "Mo,We,Fr 09:00-17:00"})
+    assert [p["day"] for p in periods] == ["monday", "wednesday", "friday"]
+    periods = opening_periods({"openingHours": "Fr-Mo 10:00-16:00"})
+    assert [p["day"] for p in periods] == ["friday", "saturday", "sunday", "monday"]
+
+
+def test_subtype_without_parent_type():
+    from businessforge_extract.parse import business_entity
+    facts = read_page('<script type="application/ld+json">{"@type":"Plumber","name":"P"}</script>'
+                      '<script type="application/ld+json">{"@type":"WebPage","name":"W"}</script>')
+    assert business_entity(facts)["name"] == "P"
+
+
+# Site policy, with a fake network.
+
+from email.message import Message
+
+from businessforge_extract.fetch import Response, Site
+
+
+def fake_net(routes):
+    calls = []
+
+    def request(url):
+        calls.append(url)
+        status, headers, body = routes.get(url, (404, {}, b""))
+        msg = Message()
+        for k, v in headers.items():
+            msg[k] = v
+        return Response(status, msg, body)
+
+    return request, calls
+
+
+def make_site(routes):
+    request, calls = fake_net(routes)
+    site = Site(root="https://example.com/", delay=0)
+    site._request = request
+    return site, calls
+
+
+def test_redirect_to_disallowed_path_is_refused():
+    site, calls = make_site({
+        "https://example.com/robots.txt": (200, {}, b"User-agent: *\nDisallow: /private\n"),
+        "https://example.com/start": (302, {"Location": "/private"}, b""),
+    })
+    with pytest.raises(FetchRefused, match="robots"):
+        site.get("https://example.com/start")
+    assert "https://example.com/private" not in calls
+
+
+def test_redirect_to_www_twin_loads_its_robots():
+    site, calls = make_site({
+        "https://example.com/robots.txt": (404, {}, b""),
+        "https://example.com/": (301, {"Location": "https://www.example.com/"}, b""),
+        "https://www.example.com/robots.txt": (200, {}, b""),
+        "https://www.example.com/": (200, {"Content-Type": "text/html"}, b"<title>Hi</title>"),
+    })
+    page = site.get("https://example.com/")
+    assert page.url == "https://www.example.com/"
+    assert "https://www.example.com/robots.txt" in calls
+
+
+def test_redirect_off_site_is_refused():
+    site, _ = make_site({
+        "https://example.com/robots.txt": (404, {}, b""),
+        "https://example.com/": (302, {"Location": "https://elsewhere.example/"}, b""),
+    })
+    with pytest.raises(FetchRefused, match="own site"):
+        site.get("https://example.com/")
+
+
+def test_robots_server_error_stops_and_is_not_cached():
+    routes = {"https://example.com/robots.txt": (503, {}, b"")}
+    site, calls = make_site(routes)
+    with pytest.raises(FetchRefused, match="503"):
+        site.get("https://example.com/")
+    assert calls == ["https://example.com/robots.txt"]
+    routes["https://example.com/robots.txt"] = (404, {}, b"")
+    routes["https://example.com/"] = (200, {}, b"ok")
+    assert site.get("https://example.com/").body == b"ok"
+
+
+def test_jsonld_type_forms_and_nested_graph():
+    from businessforge_extract.parse import business_entity
+    html = """<script type="application/ld+json">
+    {"@context": "https://schema.org", "@graph": [
+      {"@type": "WebSite", "name": "Site"},
+      {"@type": "https://schema.org/Organization", "name": "Org only"},
+      {"@graph": [{"@type": ["schema:LocalBusiness"], "name": "The Yard", "telephone": "01506 000000",
+                   "openingHoursSpecification": {"dayOfWeek": "http://schema.org/Sunday", "opens": "10:00", "closes": "14:00"}}]}
+    ]}</script>"""
+    entity = business_entity(read_page(html))
+    assert entity["name"] == "The Yard"
+    assert opening_periods(entity) == [{"day": "sunday", "opens": "10:00", "closes": "14:00"}]
+
+
+def test_connection_goes_to_the_checked_address(monkeypatch):
+    """DNS rebinding: the socket connects to the address check_url approved, never re-resolving."""
+    import businessforge_extract.fetch as fetch
+
+    answers = iter(["93.184.216.34", "127.0.0.1"])  # a rebinding resolver
+    monkeypatch.setattr(fetch.socket, "getaddrinfo",
+                        lambda host, port, proto=0: [(socket.AF_INET, socket.SOCK_STREAM, proto, "", (next(answers), port))])
+    connected = []
+
+    def fake_connect(addr, timeout=None):
+        connected.append(addr)
+        raise ConnectionRefusedError("test stops here")
+
+    monkeypatch.setattr(fetch.socket, "create_connection", fake_connect)
+    with pytest.raises(ConnectionRefusedError):
+        fetch._request("http://example.com/")
+    assert connected == [("93.184.216.34", 80)]

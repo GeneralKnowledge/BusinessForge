@@ -357,7 +357,7 @@ impl Profile {
         }
         if let Some(f) = &self.contact.email {
             c.text("contact.email", f, 254);
-            if !f.value.contains('@') {
+            if !valid_email(&f.value) {
                 c.problem("contact.email", "must be an email address");
             }
         }
@@ -367,8 +367,8 @@ impl Profile {
         for (i, f) in self.contact.social.iter().enumerate() {
             let p = format!("contact.social[{i}]");
             c.field(&p, f);
-            if !f.value.starts_with("https://") {
-                c.problem(&p, "must be an https URL");
+            if !web_url(&f.value, &["https"]) {
+                c.problem(&p, "must be an https URL with a host");
             }
         }
 
@@ -376,8 +376,9 @@ impl Profile {
             let p = format!("hours[{i}]");
             c.field(&p, f);
             match (minutes(&f.value.opens), minutes(&f.value.closes)) {
-                (Some(o), Some(cl)) if o < cl => {}
-                (Some(_), Some(_)) => c.problem(&p, "must open before it closes"),
+                // closes before opens means it runs past midnight (22:00 to 02:00).
+                (Some(o), Some(cl)) if o != cl => {}
+                (Some(_), Some(_)) => c.problem(&p, "must not open and close at the same time"),
                 _ => c.problem(&p, "times must be HH:MM"),
             }
         }
@@ -385,12 +386,10 @@ impl Profile {
         if let Some(a) = &self.actions.book {
             c.source("actions.book", &a.source);
             match a.kind {
-                ActionKind::Link if !a.value.starts_with("https://") => {
-                    c.problem("actions.book", "a link must be an https URL")
+                ActionKind::Link if !web_url(&a.value, &["https"]) => {
+                    c.problem("actions.book", "a link must be an https URL with a host")
                 }
-                ActionKind::Contact
-                    if !(a.value.starts_with("tel:") || a.value.starts_with("mailto:")) =>
-                {
+                ActionKind::Contact if !contact_url(&a.value) => {
                     c.problem("actions.book", "a contact must be a tel: or mailto: URL")
                 }
                 ActionKind::Live => c.problem(
@@ -403,10 +402,10 @@ impl Profile {
 
         for (id, s) in &self.sources {
             let p = format!("sources.{id}");
-            if !s.url.starts_with("https://") && !s.url.starts_with("http://") {
-                c.problem(&p, "url must be http or https");
+            if !web_url(&s.url, &["https", "http"]) {
+                c.problem(&p, "url must be an http or https URL with a host");
             }
-            if !looks_like_utc_timestamp(&s.fetched) {
+            if !valid_utc_timestamp(&s.fetched) {
                 c.problem(
                     &p,
                     "fetched must be an RFC 3339 UTC time such as 2026-11-28T10:00:00Z",
@@ -572,16 +571,96 @@ fn minutes(hhmm: &str) -> Option<u32> {
     (h < 24 && m < 60 || h == 24 && m == 0).then_some(h * 60 + m)
 }
 
-fn looks_like_utc_timestamp(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 20
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[10] == b'T'
-        && b[13] == b':'
-        && b[16] == b':'
-        && b[19] == b'Z'
-        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
-            .iter()
-            .all(|&i| b[i].is_ascii_digit())
+fn web_url(s: &str, schemes: &[&str]) -> bool {
+    match url::Url::parse(s) {
+        Ok(u) => {
+            schemes.contains(&u.scheme())
+                && u.host_str().is_some_and(|h| !h.is_empty())
+                && u.username().is_empty()
+                && u.password().is_none()
+        }
+        Err(_) => false,
+    }
+}
+
+fn contact_url(s: &str) -> bool {
+    if let Some(addr) = s.strip_prefix("mailto:") {
+        return valid_email(addr.split('?').next().unwrap_or(""));
+    }
+    if let Some(num) = s.strip_prefix("tel:") {
+        let digits = num.bytes().filter(|b| b.is_ascii_digit()).count();
+        return (5..=15).contains(&digits)
+            && num
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b" +-().".contains(&b));
+    }
+    false
+}
+
+/// local@domain.tld, no spaces. Deliverability is a person's check, not ours.
+fn valid_email(s: &str) -> bool {
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !s.chars().any(char::is_whitespace)
+        && !domain.contains('@')
+        && domain
+            .split('.')
+            .collect::<Vec<_>>()
+            .windows(2)
+            .next()
+            .is_some()
+        && domain.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// RFC 3339 in UTC: `YYYY-MM-DDTHH:MM:SS[.fraction]Z`, with a real date and time.
+fn valid_utc_timestamp(s: &str) -> bool {
+    let Some(rest) = s.strip_suffix('Z') else {
+        return false;
+    };
+    let (main, frac) = match rest.split_once('.') {
+        Some((m, f)) => (m, Some(f)),
+        None => (rest, None),
+    };
+    if frac.is_some_and(|f| f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    let b = main.as_bytes();
+    if b.len() != 19
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<u32> {
+        let part = &main[r];
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(sec)) = (
+        num(0..4),
+        num(5..7),
+        num(8..10),
+        num(11..13),
+        num(14..16),
+        num(17..19),
+    ) else {
+        return false;
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match mo {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&d) && h < 24 && mi < 60 && sec <= 60
 }

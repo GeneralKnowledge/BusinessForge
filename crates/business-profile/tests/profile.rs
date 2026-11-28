@@ -76,7 +76,7 @@ fn bad_values_are_reported_together() {
     let json = EXAMPLE
         .replace("#171717", "black")
         .replace("\"45.00\"", "\"45.5\"")
-        .replace("\"17:00\"", "\"08:00\"")
+        .replace("\"17:00\"", "\"09:00\"")
         .replace("images/logo.png", "../logo.png");
     let err = Profile::from_json(&json).unwrap_err();
     let paths: Vec<&str> = err.iter().map(|p| p.path.as_str()).collect();
@@ -100,4 +100,57 @@ fn committed_schema_is_current() {
         business_profile::json_schema(),
         "regenerate with: cargo run -p business-profile --bin export-schema > schemas/business-profile.schema.json"
     );
+}
+
+#[test]
+fn urls_need_a_host() {
+    let mut p = example();
+    p.actions.book.as_mut().unwrap().value = "https://".into();
+    p.sources.get_mut("s1").unwrap().url = "http://".into();
+    let found = problems(&p);
+    assert!(
+        found.iter().any(|m| m.starts_with("actions.book")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|m| m.starts_with("sources.s1")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn timestamps_are_real_dates() {
+    let mut p = example();
+    p.sources.get_mut("s1").unwrap().fetched = "2026-11-28T10:00:00.123Z".into();
+    assert!(p.validate().is_ok());
+    for bad in [
+        "2026-99-99T99:99:99Z",
+        "2026-02-29T10:00:00Z",
+        "2026-11-28T10:00:00+01:00",
+        "2026-11-28T10:00:00.Z",
+    ] {
+        p.sources.get_mut("s1").unwrap().fetched = bad.into();
+        assert!(p.validate().is_err(), "{bad} should be refused");
+    }
+}
+
+#[test]
+fn overnight_hours_are_allowed() {
+    let json = EXAMPLE.replace(
+        "\"09:00\", \"closes\": \"17:00\"",
+        "\"22:00\", \"closes\": \"02:00\"",
+    );
+    assert!(Profile::from_json(&json).is_ok());
+}
+
+#[test]
+fn contact_and_email_shapes() {
+    let mut p = example();
+    p.actions.book.as_mut().unwrap().kind = business_profile::ActionKind::Contact;
+    p.actions.book.as_mut().unwrap().value = "tel:+44 1506 000000".into();
+    assert!(p.validate().is_ok());
+    p.actions.book.as_mut().unwrap().value = "tel:call us".into();
+    assert!(p.validate().is_err());
+    let json = EXAMPLE.replace("hello@example.com", "hello@example");
+    assert!(Profile::from_json(&json).is_err());
 }

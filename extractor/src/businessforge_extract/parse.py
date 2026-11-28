@@ -18,6 +18,39 @@ BUSINESS_TYPES = {
     "HomeAndConstructionBusiness",
     "ProfessionalService",
     "Store",
+    # Subtypes used by the supported categories; publishers often give only these.
+    "EntertainmentBusiness",
+    "SportsActivityLocation",
+    "ExerciseGym",
+    "DaySpa",
+    "NailSalon",
+    "TattooParlor",
+    "HealthClub",
+    "Electrician",
+    "Plumber",
+    "Locksmith",
+    "RoofingContractor",
+    "HousePainter",
+    "GeneralContractor",
+    "HVACBusiness",
+    "MovingCompany",
+    "AutoRepair",
+    "AccountingService",
+    "LegalService",
+    "Attorney",
+    "Notary",
+    "FinancialService",
+    "InsuranceAgency",
+    "RealEstateAgent",
+    "TravelAgency",
+    "AnimalShelter",
+    "ChildCare",
+    "DryCleaningOrLaundry",
+    "EmploymentAgency",
+    "Restaurant",
+    "CafeOrCoffeeShop",
+    "LodgingBusiness",
+    "BedAndBreakfast",
 }
 
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -72,11 +105,7 @@ class _Collector(HTMLParser):
                 return
             for item in data if isinstance(data, list) else [data]:
                 if isinstance(item, dict):
-                    graph = item.get("@graph")
-                    if isinstance(graph, list):
-                        self.facts.jsonld.extend(x for x in graph if isinstance(x, dict))
-                    else:
-                        self.facts.jsonld.append(item)
+                    self.facts.jsonld.append(item)
 
 
 def read_page(html: str) -> PageFacts:
@@ -86,14 +115,46 @@ def read_page(html: str) -> PageFacts:
     return c.facts
 
 
-def business_entity(facts: PageFacts) -> dict | None:
-    """The first JSON-LD item whose @type is a business type."""
-    for item in facts.jsonld:
+def schema_type(t) -> str | None:
+    """`LocalBusiness` from `LocalBusiness`, `schema:LocalBusiness` or `https://schema.org/LocalBusiness`."""
+    if not isinstance(t, str):
+        return None
+    t = t.strip()
+    for prefix in ("https://schema.org/", "http://schema.org/", "schema:"):
+        if t.startswith(prefix):
+            return t[len(prefix):]
+    return t
+
+
+def _flatten(items: list) -> list[dict]:
+    """Every dict, including those inside nested @graph arrays."""
+    out: list[dict] = []
+    for item in items:
+        if isinstance(item, dict):
+            out.append(item)
+            graph = item.get("@graph")
+            if isinstance(graph, list):
+                out.extend(_flatten(graph))
+    return out
+
+
+def business_entities(facts: PageFacts) -> list[dict]:
+    """Every JSON-LD item whose @type is a business type, in page order."""
+    found = []
+    for item in _flatten(facts.jsonld):
         types = item.get("@type")
         types = types if isinstance(types, list) else [types]
-        if any(t in BUSINESS_TYPES for t in types if isinstance(t, str)):
-            return item
-    return None
+        if any(schema_type(t) in BUSINESS_TYPES for t in types):
+            found.append(item)
+    return found
+
+
+def business_entity(facts: PageFacts) -> dict | None:
+    """The business the page is about: the entity with the most details when several are present."""
+    found = business_entities(facts)
+    if not found:
+        return None
+    return max(found, key=lambda e: sum(1 for k in ("name", "telephone", "address", "email", "openingHours", "openingHoursSpecification") if e.get(k)))
 
 
 def hex_colour(value: str | None) -> str | None:
@@ -135,20 +196,24 @@ def opening_periods(entity: dict) -> list[dict]:
             continue
         for d in days:
             if isinstance(d, str):
-                name = d.rsplit("/", 1)[-1].lower()
+                name = (schema_type(d) or "").rsplit("/", 1)[-1].lower()
                 if name in DAYS:
                     out.append({"day": name, "opens": opens[:5], "closes": closes[:5]})
     hours = entity.get("openingHours")
     for line in hours if isinstance(hours, list) else [hours]:
         if not isinstance(line, str):
             continue
-        m = re.fullmatch(r"\s*([A-Za-z]{2})(?:-([A-Za-z]{2}))?\s+(\d\d:\d\d)-(\d\d:\d\d)\s*", line)
+        # "Mo-Fr 09:00-17:00", "Mo,We,Fr 09:00-17:00", "Mo-Tu,Sa 10:00-16:00"
+        m = re.fullmatch(r"\s*([A-Za-z,\- ]+?)\s+(\d\d:\d\d)-(\d\d:\d\d)\s*", line)
         if not m:
             continue
-        first, last = _DAY_ABBR.get(m[1].lower()), _DAY_ABBR.get((m[2] or m[1]).lower())
-        if not first or not last:
-            continue
-        i, j = DAYS.index(first), DAYS.index(last)
-        span = DAYS[i : j + 1] if i <= j else DAYS[i:] + DAYS[: j + 1]
-        out.extend({"day": d, "opens": m[3], "closes": m[4]} for d in span)
+        for token in m[1].replace(" ", "").split(","):
+            first_abbr, _, last_abbr = token.partition("-")
+            first = _DAY_ABBR.get(first_abbr.lower())
+            last = _DAY_ABBR.get((last_abbr or first_abbr).lower())
+            if not first or not last:
+                continue
+            i, j = DAYS.index(first), DAYS.index(last)
+            span = DAYS[i : j + 1] if i <= j else DAYS[i:] + DAYS[: j + 1]
+            out.extend({"day": d, "opens": m[2], "closes": m[3]} for d in span)
     return out

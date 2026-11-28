@@ -41,9 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     profile = draft_profile(page.url, page.fetched, facts, args.category)
 
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "profile.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
+    (args.out / "profile.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     review = unverified_paths(profile)
-    (args.out / "review.txt").write_text("".join(f"{p}\n" for p in review))
+    (args.out / "review.txt").write_text("".join(f"{p}\n" for p in review), encoding="utf-8")
     print(f"wrote {args.out / 'profile.json'}; {len(review)} values to review")
     return 0
 
