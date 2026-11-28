@@ -282,7 +282,8 @@ def test_numbers_need_their_context():
 
 def test_a_price_needs_a_currency_or_pence():
     for text, kept in (("Cut for 2 people", False), ("Cut 2.00", True), ("Cut 2 GBP", True), ("Cut £2", True),
-                       ("Cut €2", False)):
+                       ("Cut €2", False), ("Cut €2.00", False), ("Cut 2.00 EUR", False),
+                       ("Cut 2.50 hours", False), ("Cut 2.00 (2.00 EUR)", False)):
         pages = {"s1": ("https://e.com/", text)}
         r = llm.check(one_service(price_amount="2", currency="GBP", quote=text), pages)
         assert ("price" in r.services[0]) is kept, text

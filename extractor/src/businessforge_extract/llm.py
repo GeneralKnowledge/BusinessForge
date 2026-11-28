@@ -282,9 +282,15 @@ def _shown_as_price(amount: str, quote: str, signs: tuple[str, ...]) -> bool:
         before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
         if any(before.endswith(sign) or after.startswith(sign) for sign in signs):
             return True
-        if re.fullmatch(r"\d+\.\d{2}", m.group(0)):
-            return True
+        if re.fullmatch(r"\d+\.\d{2}", m.group(0)) and not any(
+                sign in text for sign in _OTHER_SIGNS if sign not in signs):
+            return True  # pence, and the quote names no other currency
     return False
+
+
+# Signs that name a currency on their own: a quote with one of these, other than the
+# claimed currency's own, can't support a price by its pence alone ("€2.00" isn't GBP).
+_OTHER_SIGNS = ("£", "€", "$", "¥", "₹", "gbp", "eur", "usd", "euro", "dollar")
 
 
 def _duration_in_quote(minutes: int, quote: str) -> bool:
