@@ -1,0 +1,1007 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Profile",
+  "description": "One business, as the preview will show it.",
+  "type": "object",
+  "required": [
+    "category",
+    "id",
+    "name",
+    "preview",
+    "schema",
+    "sources"
+  ],
+  "properties": {
+    "actions": {
+      "default": {},
+      "allOf": [
+        {
+          "$ref": "#/definitions/Actions"
+        }
+      ]
+    },
+    "branding": {
+      "default": {},
+      "allOf": [
+        {
+          "$ref": "#/definitions/Branding"
+        }
+      ]
+    },
+    "category": {
+      "$ref": "#/definitions/Category"
+    },
+    "contact": {
+      "default": {
+        "social": []
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/Contact"
+        }
+      ]
+    },
+    "description": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Field_for_String"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hours": {
+      "description": "Opening hours, one entry per period.",
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Field_for_OpeningPeriod"
+      }
+    },
+    "id": {
+      "description": "A stable, lowercase id made of letters, digits and dashes.",
+      "type": "string"
+    },
+    "name": {
+      "$ref": "#/definitions/Field_for_String"
+    },
+    "preview": {
+      "$ref": "#/definitions/Preview"
+    },
+    "products": {
+      "description": "What a shop sells, from its own online store.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Product"
+      }
+    },
+    "schema": {
+      "description": "Always `business-profile/0` for this version.",
+      "type": "string"
+    },
+    "services": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Service"
+      }
+    },
+    "sources": {
+      "description": "Every page or file a value came from, by id.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/Source"
+      }
+    },
+    "tagline": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Field_for_String"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Action": {
+      "description": "Something the app can do for a customer. Version 0 has no way to say \"the app makes the booking\": only opening the business's own page or contacting it.",
+      "type": "object",
+      "required": [
+        "kind",
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/ActionKind"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "type": "string"
+        },
+        "value": {
+          "description": "An `https` URL for `link`; a `tel:` or `mailto:` URL for `contact`.",
+          "type": "string"
+        },
+        "verified": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ActionKind": {
+      "oneOf": [
+        {
+          "description": "Opens the business's own page in an in-app browser.",
+          "type": "string",
+          "enum": [
+            "link"
+          ]
+        },
+        {
+          "description": "Calls or emails the business.",
+          "type": "string",
+          "enum": [
+            "contact"
+          ]
+        },
+        {
+          "description": "An authorised integration. Refused in version 0.",
+          "type": "string",
+          "enum": [
+            "live"
+          ]
+        }
+      ]
+    },
+    "Actions": {
+      "type": "object",
+      "properties": {
+        "book": {
+          "description": "The primary action: book, ask for a quote, enquire.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Action"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Branding": {
+      "type": "object",
+      "properties": {
+        "accent": {
+          "description": "`#RRGGBB`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "background": {
+          "description": "The page's background colour, `#RRGGBB`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "body_font": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Font"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "corner_radius": {
+          "description": "Corner radius of buttons and cards, in points (0 to 64).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_uint32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "heading_font": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Font"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hero": {
+          "description": "A path inside the profile pack.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logo": {
+          "description": "A path inside the profile pack, such as `images/logo.png`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "primary": {
+          "description": "`#RRGGBB`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "The body text colour, `#RRGGBB`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "theme": {
+          "description": "The site's theme as it names itself, such as \"Dawn 15.0.0\", for the reviewer.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Category": {
+      "description": "The kind of business. It picks the template's vocabulary and optional screens.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "riding_school",
+            "hair_and_beauty",
+            "trades",
+            "professional_services",
+            "other"
+          ]
+        },
+        {
+          "description": "A shop that sells goods, usually through its own online store.",
+          "type": "string",
+          "enum": [
+            "shop"
+          ]
+        }
+      ]
+    },
+    "Consent": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none"
+          ]
+        },
+        {
+          "description": "Written permission to use the business's branding and content.",
+          "type": "string",
+          "enum": [
+            "written"
+          ]
+        }
+      ]
+    },
+    "Contact": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "social": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Field_for_String"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_Boolean": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "type": "boolean"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_Font": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/Font"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_OpeningPeriod": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/OpeningPeriod"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_Price": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/Price"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_String": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_int64": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_uint32": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Font": {
+      "description": "A typeface as the site names it, and its broad style, which is what the preview matches to a system face. The font files themselves are never copied.",
+      "type": "object",
+      "required": [
+        "family",
+        "style"
+      ],
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/definitions/FontStyle"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FontStyle": {
+      "type": "string",
+      "enum": [
+        "sans",
+        "serif",
+        "rounded",
+        "mono"
+      ]
+    },
+    "Method": {
+      "description": "How a value was found.",
+      "oneOf": [
+        {
+          "description": "schema.org JSON-LD on the page.",
+          "type": "string",
+          "enum": [
+            "jsonld"
+          ]
+        },
+        {
+          "description": "Open Graph or other meta tags.",
+          "type": "string",
+          "enum": [
+            "meta"
+          ]
+        },
+        {
+          "description": "Read from the page's HTML.",
+          "type": "string",
+          "enum": [
+            "html"
+          ]
+        },
+        {
+          "description": "Read from a stylesheet or the web manifest.",
+          "type": "string",
+          "enum": [
+            "css"
+          ]
+        },
+        {
+          "description": "Filled in by a language model from page text.",
+          "type": "string",
+          "enum": [
+            "llm"
+          ]
+        },
+        {
+          "description": "A store's own public product feed, such as a Shopify store's `products.json`.",
+          "type": "string",
+          "enum": [
+            "feed"
+          ]
+        },
+        {
+          "description": "Typed in by a person.",
+          "type": "string",
+          "enum": [
+            "manual"
+          ]
+        }
+      ]
+    },
+    "OpeningPeriod": {
+      "type": "object",
+      "required": [
+        "closes",
+        "day",
+        "opens"
+      ],
+      "properties": {
+        "closes": {
+          "description": "`HH:MM`, 24-hour.",
+          "type": "string"
+        },
+        "day": {
+          "$ref": "#/definitions/Weekday"
+        },
+        "opens": {
+          "description": "`HH:MM`, 24-hour.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Preview": {
+      "type": "object",
+      "required": [
+        "consent",
+        "status"
+      ],
+      "properties": {
+        "consent": {
+          "$ref": "#/definitions/Consent"
+        },
+        "status": {
+          "$ref": "#/definitions/PreviewStatus"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PreviewStatus": {
+      "oneOf": [
+        {
+          "description": "Made without the business; the app labels every screen \"Concept preview, not an official app\".",
+          "type": "string",
+          "enum": [
+            "concept"
+          ]
+        },
+        {
+          "description": "The business has agreed to the content.",
+          "type": "string",
+          "enum": [
+            "approved"
+          ]
+        }
+      ]
+    },
+    "Price": {
+      "type": "object",
+      "required": [
+        "amount",
+        "currency"
+      ],
+      "properties": {
+        "amount": {
+          "description": "Digits with an optional point and two decimals, such as `45.00`.",
+          "type": "string"
+        },
+        "currency": {
+          "description": "A current ISO 4217 currency code, such as `GBP` (see [`CURRENCIES`]).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Product": {
+      "description": "One thing a shop sells.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "available": {
+          "description": "Whether the store offers it for sale now (any variant). Not the same as having stock: a store can sell with none in hand.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "images": {
+          "description": "Its photos, as paths inside the pack such as `images/products/1-1.jpg`; the first is the main one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Field_for_String"
+          }
+        },
+        "inventory_quantity": {
+          "description": "How many the store holds, across variants. Only a merchant-authorised connection knows it; a public catalogue leaves it empty.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/Field_for_String"
+        },
+        "price": {
+          "description": "The lowest price it sells at (the cheapest variant).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Price"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "product_type": {
+          "description": "The store's own grouping, such as \"Saddle pads\".",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Field_for_String"
+          }
+        },
+        "updated": {
+          "description": "When the store last changed it, RFC 3339 in UTC. With the source's `fetched` time it says how current the product is.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "description": "Its page on the shop's own store, https.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "variants": {
+          "description": "The sizes, colours or other options it comes in, as the store lists them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Variant"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Service": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "duration_minutes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_uint32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/Field_for_String"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Price"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Source": {
+      "type": "object",
+      "required": [
+        "fetched",
+        "url"
+      ],
+      "properties": {
+        "fetched": {
+          "description": "When it was fetched, RFC 3339 in UTC.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The `https` page or file.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Variant": {
+      "description": "One option of a product: \"Full / Navy\".",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "available": {
+          "description": "Whether the store offers this option for sale now.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inventory_quantity": {
+          "description": "Stock of this option; merchant-authorised connections only.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/Field_for_String"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Price"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Weekday": {
+      "type": "string",
+      "enum": [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+      ]
+    }
+  }
+}
