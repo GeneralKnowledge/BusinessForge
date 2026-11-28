@@ -13,8 +13,10 @@ Safety rules:
 
 from __future__ import annotations
 
+import html
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
@@ -122,6 +124,17 @@ def _unhide_email(s: str) -> str:
     return re.sub(r"\s*[\[(]\s*dot\s*[\])]\s*", ".", s, flags=re.I)
 
 
+def model_url(url: str) -> str:
+    """The page's address as the model sees it: scheme, host and path only. A query or
+    fragment can carry a booking token or a tracking id, and the model needs neither; the
+    full address stays in the local pack."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
 def prompt(pages: dict[str, tuple[str, str]], category: str) -> tuple[str, list[str]]:
     """The user message: each page in its own tag. Returns (text, ids of cut pages)."""
     parts, cut = [], []
@@ -129,7 +142,8 @@ def prompt(pages: dict[str, tuple[str, str]], category: str) -> tuple[str, list[
         if len(text) > MAX_PAGE_CHARS:
             text, _ = text[:MAX_PAGE_CHARS], cut.append(sid)
         safe = text.replace("</page>", "</ page>")
-        parts.append(f'<page id="{sid}" url="{url}">\n{safe}\n</page>')
+        address = html.escape(model_url(url), quote=True)
+        parts.append(f'<page id="{sid}" url="{address}">\n{safe}\n</page>')
     return (f"Business category: {category}.\n\n" + "\n\n".join(parts) +
             "\n\nExtract the services, opening hours and contact details these pages state."), cut
 

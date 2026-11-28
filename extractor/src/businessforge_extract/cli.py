@@ -5,7 +5,9 @@ prices, hours and booking, and writes <pack>/profile.json (a draft, nothing
 verified), <pack>/review.txt (every value a person must check, plus conflicts and
 anything dropped) and <pack>/pages/ (the text that was read, for the reviewer).
 With --llm, a language model reads services, prices and hours from page text;
-each value it gives must quote the page it cites, or it is dropped.
+each value it gives must quote the page it cites, or it is dropped. --llm SENDS
+the text of the pages read, and their addresses without query or fragment, to
+Anthropic's API (a hosted service): use it only on public business pages.
 Packs of real businesses belong in the project's files, never in this repository.
 """
 
@@ -34,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--category", choices=CATEGORIES, default="other")
     ap.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="seconds between requests")
     ap.add_argument("--pages", type=int, default=8, help="most same-site pages to read after the home page")
-    ap.add_argument("--llm", action="store_true", help="read services, prices and hours with a language model")
+    ap.add_argument("--llm", action="store_true", help="read services, prices and hours with a language model; sends the pages' text to Anthropic's API")
     ap.add_argument("--model", default=None, help="model for --llm (default: the extractor's choice)")
     ap.add_argument("--answer", type=Path, default=None,
                     help="use a model answer saved as JSON (the --llm schema) instead of calling the API; "
@@ -116,8 +118,8 @@ PACK_FILES = {"profile.json", "review.txt", "pages"}
 
 
 def write_pack(out: Path, profile: dict, review: str, texts: dict[str, tuple[str, str]]) -> None:
-    """Writes the whole pack to a new folder, then swaps it in, so a pack never mixes
-    evidence from two runs. An existing folder is replaced only if it holds a pack and
+    """Writes the whole pack to a new folder, then swaps it in (`_swap_in`), so a pack
+    never mixes evidence from two runs. An existing folder is replaced only if it holds a pack and
     nothing else."""
     if out.exists() and (not out.is_dir() or not {p.name for p in out.iterdir()} <= PACK_FILES):
         raise FileExistsError(f"{out} exists and isn't a pack; choose another --out")
@@ -129,16 +131,35 @@ def write_pack(out: Path, profile: dict, review: str, texts: dict[str, tuple[str
             (fresh / "pages" / f"{sid}.txt").write_text(f"{url}\n\n{text}\n", encoding="utf-8")
         (fresh / "profile.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         (fresh / "review.txt").write_text(review, encoding="utf-8")
-        old = None
-        if out.exists():
-            old = out.with_name(f".{out.name}.old-{fresh.name.rsplit('.', 1)[-1]}")
-            out.rename(old)
-        fresh.rename(out)
-        if old:
-            shutil.rmtree(old)
     except BaseException:
         shutil.rmtree(fresh, ignore_errors=True)
         raise
+    _swap_in(fresh, out)
+
+
+def _swap_in(fresh: Path, out: Path) -> None:
+    """Puts the finished pack at `out`. Two renames, not one atomic exchange: if the
+    second fails, the old pack is put back, so `out` holds the old pack or the new one,
+    never neither. (A crash between the renames leaves the old pack beside `out` as
+    `.<name>.old-*`, which is said here rather than claimed away.)"""
+    old = None
+    if out.exists():
+        old = out.with_name(f".{out.name}.old-{fresh.name.rsplit('.', 1)[-1]}")
+        try:
+            out.rename(old)
+        except BaseException:
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise
+    try:
+        fresh.rename(out)
+    except BaseException:
+        if old is not None:
+            old.rename(out)
+        shutil.rmtree(fresh, ignore_errors=True)
+        raise
+    if old is not None:
+        # The new pack is in place; a leftover old folder is only wasted space.
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def _same_page(a: str, b: str) -> bool:

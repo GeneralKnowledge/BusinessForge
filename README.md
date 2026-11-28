@@ -38,3 +38,11 @@ cd extractor && .venv/bin/pytest -q
 ```
 
 The tests are offline. One optional test makes a real model call on a made-up page (a few pence): `BF_LIVE_MODEL=1 ANTHROPIC_API_KEY=... .venv/bin/pytest -q tests/test_live_model.py`.
+
+### Release check (by hand)
+
+Before calling a change to the model step stable (a new model, prompt or answer schema), run the live test above and record the date, model and result in the PR. It checks that the request, structured output and streaming work together, that the prices and hours of the made-up page come back, and that every value kept cites the page and quotes it. CI never runs it, so ordinary runs stay offline and free.
+
+## What `--llm` sends
+
+With `--llm`, the text of every page the extractor read, and each page's address without its query string or fragment, goes to Anthropic's API in one request. Nothing else does: no credentials, no other files. Use it only on a business's public pages. Without `--llm` (or with `--answer FILE`, which replays a saved answer) nothing leaves the machine except the page fetches themselves.

@@ -3,7 +3,8 @@ together. Off by default so ordinary runs and CI stay offline and free:
 
     BF_LIVE_MODEL=1 ANTHROPIC_API_KEY=... pytest -q tests/test_live_model.py
 
-The page is made up. It costs a few pence.
+The page is made up. It costs a few pence. Run it by hand before calling a new model,
+prompt or schema stable (README, "Release check"): normal CI never calls the model.
 """
 
 import os
@@ -39,3 +40,9 @@ def test_live_model_reads_a_made_up_page():
     assert days.get("monday") == ("09:00", "17:00"), (days, reading.dropped)
     assert days.get("saturday") == ("09:00", "13:00"), (days, reading.dropped)
     assert "sunday" not in days
+    # Every value kept carries its evidence: it cites the one page, and its quote is on it.
+    cited = {item["source"] for group in (reading.services, reading.hours, reading.contact) for item in group}
+    assert cited == {"s1"}, cited
+    for raw in answer["services"] + answer["hours"] + answer["contact"]:
+        if raw.get("source") == "s1" and raw.get("quote"):
+            assert llm._squash(raw["quote"]) in llm._squash(PAGE), raw

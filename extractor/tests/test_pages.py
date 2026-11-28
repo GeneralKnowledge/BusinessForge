@@ -5,6 +5,7 @@ from email.message import Message
 from pathlib import Path
 
 import jsonschema
+import pytest
 
 from businessforge_extract import cli, llm
 from businessforge_extract.discover import booking_links, contact_links, pick_pages
@@ -369,3 +370,31 @@ def test_www_and_bare_host_are_one_page():
     from businessforge_extract.cli import _same_page
     assert _same_page("https://www.e.com/a/", "https://e.com/a")
     assert not _same_page("https://e.com/a", "https://e.com/b")
+
+
+def test_the_model_never_sees_a_query_or_fragment():
+    pages = {"s1": ("https://www.example.com:8443/book?token=SECRET&utm_source=x#slot-3", "Lessons")}
+    text, _ = llm.prompt(pages, "riding_school")
+    assert 'url="https://www.example.com:8443/book"' in text
+    assert "SECRET" not in text and "utm_source" not in text and "slot-3" not in text
+
+
+def test_a_failed_swap_puts_the_old_pack_back(tmp_path, monkeypatch):
+    from businessforge_extract import cli
+
+    out = tmp_path / "pack"
+    cli.write_pack(out, {"id": "old"}, "old review", {"s1": ("https://e.com/", "old")})
+    real_rename = Path.rename
+
+    def failing_rename(self, target):
+        # Let the old pack move aside, then fail moving the new one in.
+        if Path(target) == out and self.name.startswith(".pack.") and ".old-" not in self.name:
+            raise OSError("disk full")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", failing_rename)
+    with pytest.raises(OSError):
+        cli.write_pack(out, {"id": "new"}, "new review", {"s1": ("https://e.com/", "new")})
+    monkeypatch.undo()
+    assert json.loads((out / "profile.json").read_text())["id"] == "old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
