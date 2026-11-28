@@ -180,3 +180,68 @@ fn currency_must_be_a_real_code() {
     p.services[1].price.as_mut().unwrap().value.currency = "EUR".into();
     assert!(problems(&p).is_empty());
 }
+
+fn with_products(products: serde_json::Value) -> Profile {
+    let mut v: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+    v["products"] = products;
+    serde_json::from_value(v).expect("products parse")
+}
+
+fn shirt() -> serde_json::Value {
+    serde_json::json!({
+        "name": {"value": "Wool scarf", "source": "s1", "method": "feed", "verified": false},
+        "price": {"value": {"amount": "24.00", "currency": "GBP"}, "source": "s1", "method": "feed", "verified": false},
+        "image": {"value": "images/products/scarf.jpg", "source": "s1", "method": "feed", "verified": false},
+        "url": {"value": "https://example.com/products/wool-scarf", "source": "s1", "method": "feed", "verified": false},
+        "available": {"value": true, "source": "s1", "method": "feed", "verified": false}
+    })
+}
+
+#[test]
+fn products_are_checked_and_unverified_until_a_person_says() {
+    let p = with_products(serde_json::json!([shirt()]));
+    assert_eq!(problems(&p), Vec::<String>::new());
+    assert_eq!(p.products[0].shown_price(), None);
+    let unverified = p.unverified();
+    assert!(
+        unverified.contains(&"products[0].name".to_string()),
+        "{unverified:?}"
+    );
+    assert!(
+        unverified.contains(&"products[0].price".to_string()),
+        "{unverified:?}"
+    );
+    // A profile with no products still writes no `products` key.
+    assert!(!serde_json::to_string(&example())
+        .unwrap()
+        .contains("products"));
+}
+
+#[test]
+fn bad_product_values_are_reported() {
+    let mut bad = shirt();
+    bad["price"]["value"]["amount"] = "24.999".into();
+    bad["image"]["value"] = "../escape.jpg".into();
+    bad["url"]["value"] = "http://example.com/products/x".into();
+    let p = with_products(serde_json::json!([bad]));
+    let found = problems(&p);
+    for path in [
+        "products[0].price.amount",
+        "products[0].image",
+        "products[0].url",
+    ] {
+        assert!(
+            found.iter().any(|m| m.starts_with(path)),
+            "{path}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn product_count_is_capped() {
+    let many: Vec<_> = (0..=business_profile::MAX_PRODUCTS)
+        .map(|_| shirt())
+        .collect();
+    let p = with_products(serde_json::Value::Array(many));
+    assert!(problems(&p).iter().any(|m| m.starts_with("products:")));
+}

@@ -21,6 +21,8 @@ pub const SCHEMA_ID: &str = "business-profile/0";
 pub const MAX_SHORT_TEXT: usize = 120;
 /// Longest description or note, in characters.
 pub const MAX_LONG_TEXT: usize = 2000;
+/// Most products one profile carries: a shop's range, not its whole catalogue.
+pub const MAX_PRODUCTS: usize = 60;
 
 /// One business, as the preview will show it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -40,6 +42,9 @@ pub struct Profile {
     pub branding: Branding,
     #[serde(default)]
     pub services: Vec<Service>,
+    /// What a shop sells, from its own online store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub products: Vec<Product>,
     #[serde(default)]
     pub contact: Contact,
     /// Opening hours, one entry per period.
@@ -60,6 +65,8 @@ pub enum Category {
     HairAndBeauty,
     Trades,
     ProfessionalServices,
+    /// A shop that sells goods, usually through its own online store.
+    Shop,
     Other,
 }
 
@@ -93,6 +100,9 @@ pub enum Method {
     Css,
     /// Filled in by a language model from page text.
     Llm,
+    /// A store's own public product feed, such as a Shopify store's
+    /// `products.json`.
+    Feed,
     /// Typed in by a person.
     Manual,
 }
@@ -127,6 +137,34 @@ pub struct Service {
 }
 
 impl Service {
+    /// The price the preview may show: only a verified one.
+    pub fn shown_price(&self) -> Option<&Price> {
+        self.price.as_ref().filter(|p| p.verified).map(|p| &p.value)
+    }
+}
+
+/// One thing a shop sells.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Product {
+    pub name: Field<String>,
+    /// The lowest price it sells at (the cheapest variant).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<Field<Price>>,
+    /// A path inside the pack, such as `images/products/1.jpg`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<Field<String>>,
+    /// Its page on the shop's own store, https.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<Field<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Field<String>>,
+    /// False when the store says it is sold out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<Field<bool>>,
+}
+
+impl Product {
     /// The price the preview may show: only a verified one.
     pub fn shown_price(&self) -> Option<&Price> {
         self.price.as_ref().filter(|p| p.verified).map(|p| &p.value)
@@ -344,22 +382,7 @@ impl Profile {
             let p = format!("services[{i}]");
             c.text(&format!("{p}.name"), &s.name, MAX_SHORT_TEXT);
             if let Some(f) = &s.price {
-                c.field(&format!("{p}.price"), f);
-                if !valid_amount(&f.value.amount) {
-                    c.problem(
-                        &format!("{p}.price.amount"),
-                        "must be digits with an optional two decimals",
-                    );
-                }
-                if CURRENCIES
-                    .binary_search(&f.value.currency.as_str())
-                    .is_err()
-                {
-                    c.problem(
-                        &format!("{p}.price.currency"),
-                        "must be a current ISO 4217 currency code, such as GBP",
-                    );
-                }
+                c.price(&format!("{p}.price"), f);
             }
             if let Some(f) = &s.duration_minutes {
                 c.field(&format!("{p}.duration_minutes"), f);
@@ -369,6 +392,38 @@ impl Profile {
             }
             if let Some(f) = &s.notes {
                 c.text(&format!("{p}.notes"), f, MAX_LONG_TEXT);
+            }
+        }
+
+        if self.products.len() > MAX_PRODUCTS {
+            c.problem("products", format!("at most {MAX_PRODUCTS} products"));
+        }
+        for (i, pr) in self.products.iter().enumerate() {
+            let p = format!("products[{i}]");
+            c.text(&format!("{p}.name"), &pr.name, MAX_SHORT_TEXT);
+            if let Some(f) = &pr.price {
+                c.price(&format!("{p}.price"), f);
+            }
+            if let Some(f) = &pr.image {
+                c.field(&format!("{p}.image"), f);
+                if !valid_pack_path(&f.value) {
+                    c.problem(
+                        &format!("{p}.image"),
+                        "must be a relative path inside the pack",
+                    );
+                }
+            }
+            if let Some(f) = &pr.url {
+                c.field(&format!("{p}.url"), f);
+                if !web_url(&f.value, &["https"]) {
+                    c.problem(&format!("{p}.url"), "must be an https URL with a host");
+                }
+            }
+            if let Some(f) = &pr.description {
+                c.text(&format!("{p}.description"), f, MAX_LONG_TEXT);
+            }
+            if let Some(f) = &pr.available {
+                c.field(&format!("{p}.available"), f);
             }
         }
 
@@ -484,6 +539,12 @@ impl Profile {
                 note(format!("services[{i}].notes"), f.verified);
             }
         }
+        for (i, pr) in self.products.iter().enumerate() {
+            note(format!("products[{i}].name"), pr.name.verified);
+            if let Some(f) = &pr.price {
+                note(format!("products[{i}].price"), f.verified);
+            }
+        }
         for (path, f) in [
             ("contact.phone", &self.contact.phone),
             ("contact.email", &self.contact.email),
@@ -549,6 +610,25 @@ impl Checker<'_> {
             self.problem(path, "must not be empty");
         } else if len > max {
             self.problem(path, format!("must be at most {max} characters"));
+        }
+    }
+
+    fn price(&mut self, path: &str, f: &Field<Price>) {
+        self.field(path, f);
+        if !valid_amount(&f.value.amount) {
+            self.problem(
+                &format!("{path}.amount"),
+                "must be digits with an optional two decimals",
+            );
+        }
+        if CURRENCIES
+            .binary_search(&f.value.currency.as_str())
+            .is_err()
+        {
+            self.problem(
+                &format!("{path}.currency"),
+                "must be a current ISO 4217 currency code, such as GBP",
+            );
         }
     }
 }

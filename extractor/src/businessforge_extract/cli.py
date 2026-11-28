@@ -25,8 +25,9 @@ from .discover import booking_links, pick_pages
 from .draft import add_booking, add_page_facts, add_reading, add_source, draft_profile, unverified_paths
 from .fetch import DEFAULT_DELAY_SECONDS, DEFAULT_PAGE_BUDGET, FetchRefused, Site
 from .parse import decode, read_page
+from .shop import MAX_PRODUCTS, add_shop
 
-CATEGORIES = ["riding_school", "hair_and_beauty", "trades", "professional_services", "other"]
+CATEGORIES = ["riding_school", "hair_and_beauty", "trades", "professional_services", "shop", "other"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--category", choices=CATEGORIES, default="other")
     ap.add_argument("--delay", type=float, default=DEFAULT_DELAY_SECONDS, help="seconds between requests")
     ap.add_argument("--pages", type=int, default=8, help="most same-site pages to read after the home page")
+    ap.add_argument("--products", type=int, default=MAX_PRODUCTS,
+                    help="most products (and photos) to read from a Shopify store's product list; 0 skips it")
     ap.add_argument("--llm", action="store_true", help="read services, prices and hours with a language model; sends the pages' text to Anthropic's API")
     ap.add_argument("--model", default=None, help="model for --llm (default: the extractor's choice)")
     ap.add_argument("--answer", type=Path, default=None,
@@ -77,6 +80,13 @@ def main(argv: list[str] | None = None) -> int:
         texts[sid] = (page.url, facts.text)
         read.append((sid, page.url, facts))
 
+    photos: dict[str, bytes] = {}
+    if args.products > 0:
+        limit = min(args.products, MAX_PRODUCTS)
+        site.page_budget += limit + 1  # the list and one photo each, on top of the pages
+        photos, shop_notes = add_shop(profile, site, home.url, decode(home.body, home.content_type), limit)
+        notes += shop_notes
+
     for sid, url, facts in read:
         for link, provider in booking_links(url, facts):
             add_booking(profile, sid, link)
@@ -106,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     if notes:
         body += "\n# notes\n" + "".join(f"{n}\n" for n in notes)
     try:
-        write_pack(args.out, profile, body, texts)
+        write_pack(args.out, profile, body, texts, photos)
     except FileExistsError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2
@@ -114,10 +124,11 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-PACK_FILES = {"profile.json", "review.txt", "pages"}
+PACK_FILES = {"profile.json", "review.txt", "pages", "images"}
 
 
-def write_pack(out: Path, profile: dict, review: str, texts: dict[str, tuple[str, str]]) -> None:
+def write_pack(out: Path, profile: dict, review: str, texts: dict[str, tuple[str, str]],
+               files: dict[str, bytes] | None = None) -> None:
     """Writes the whole pack to a new folder, then swaps it in (`_swap_in`), so a pack
     never mixes evidence from two runs. An existing folder is replaced only if it holds a pack and
     nothing else."""
@@ -131,6 +142,12 @@ def write_pack(out: Path, profile: dict, review: str, texts: dict[str, tuple[str
             (fresh / "pages" / f"{sid}.txt").write_text(f"{url}\n\n{text}\n", encoding="utf-8")
         (fresh / "profile.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         (fresh / "review.txt").write_text(review, encoding="utf-8")
+        for rel, data in (files or {}).items():
+            target = fresh / rel
+            if not rel.startswith("images/") or ".." in Path(rel).parts:
+                raise ValueError(f"pack file outside images/: {rel}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
     except BaseException:
         shutil.rmtree(fresh, ignore_errors=True)
         raise

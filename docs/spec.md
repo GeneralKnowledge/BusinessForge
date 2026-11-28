@@ -24,7 +24,8 @@ Defined in `crates/business-profile`; JSON Schema in `schemas/`. Every value is 
 ```
 
 - `source` is an id in `sources` (the page and when it was fetched). Every id must resolve.
-- `method` is how it was found: `jsonld`, `meta`, `html`, `css`, `llm`, `manual`.
+- `method` is how it was found: `jsonld`, `meta`, `html`, `css`, `feed` (a shop's own product list), `llm`, `manual`.
+- `products` (optional, at most 60) are things the business sells: name, price (the cheapest option), a photo in the pack, a link to its own page on the store, description, and whether it is in stock. As with services, the preview shows only verified prices.
 - `verified` is true only once a person has checked it. The preview hides unverified prices.
 - Actions are `link` (an https page the business's own site links to: its own page or its booking provider's; the action's `source` is the business page that links there, and a person verifies it) or `contact` (`tel:`, `mailto:`). `live` is refused in version 0: nothing the app shows pretends to be a booking system.
 - `preview.status` is `concept` until the business gives written consent (`approved` requires `consent: written`).
@@ -37,6 +38,7 @@ Defined in `crates/business-profile`; JSON Schema in `schemas/`. Every value is 
 3. **Draft** (done): a profile with every value unverified, plus `review.txt` listing them.
 4. **Other pages** (done): up to 8 of the site's own pages whose link or path is about services, prices, membership, lessons, hours, contact or booking are read through the same fetcher. Their structured data and `tel:`/`mailto:` links fill gaps (never overwrite), and a link to a known booking provider (Fresha, Booksy, Treatwell, Phorest, Bookwhen, OpenTable and others) becomes the book action, sourced to the page that links it. The text read is kept in the pack (`pages/sN.txt`) for the reviewer.
    **Language model** (done, `--llm`, optional): one call reads services, prices, hours and contact details from those pages' text, which goes in as data, with no tools and a fixed JSON schema. Every item must cite a page and quote it word for word; an item whose quote isn't on that page, or whose price or times aren't in its quote, is dropped and listed in `review.txt`. Conflicting prices for one service are kept and flagged. Model values carry `method: llm` and stay unverified.
+   **Shop** (done for Shopify): when the home page is a Shopify store, its public `/products.json` (up to 24 products) and each product's first photo are read through the same fetcher. Photos come from the store's own `/cdn/shop/...` address, never Shopify's CDN host, so the same-site and robots.txt rules hold; each photo is its own source. The currency comes from the page's `Shopify.currency`; without it, prices are left out. The request budget grows by one per product. `--products 0` skips it.
    **Not yet:** the logo, prices in PDFs or images, and pages that need JavaScript to show their text.
 5. **Review:** a person checks every value and sets `verified`. Measure the minutes.
 

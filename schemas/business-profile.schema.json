@@ -69,6 +69,13 @@
     "preview": {
       "$ref": "#/definitions/Preview"
     },
+    "products": {
+      "description": "What a shop sells, from its own online store.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Product"
+      }
+    },
     "schema": {
       "description": "Always `business-profile/0` for this version.",
       "type": "string"
@@ -224,13 +231,24 @@
     },
     "Category": {
       "description": "The kind of business. It picks the template's vocabulary and optional screens.",
-      "type": "string",
-      "enum": [
-        "riding_school",
-        "hair_and_beauty",
-        "trades",
-        "professional_services",
-        "other"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "riding_school",
+            "hair_and_beauty",
+            "trades",
+            "professional_services",
+            "other"
+          ]
+        },
+        {
+          "description": "A shop that sells goods, usually through its own online store.",
+          "type": "string",
+          "enum": [
+            "shop"
+          ]
+        }
       ]
     },
     "Consent": {
@@ -289,6 +307,41 @@
           "items": {
             "$ref": "#/definitions/Field_for_String"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_Boolean": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "type": "boolean"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -474,6 +527,13 @@
           ]
         },
         {
+          "description": "A store's own public product feed, such as a Shopify store's `products.json`.",
+          "type": "string",
+          "enum": [
+            "feed"
+          ]
+        },
+        {
           "description": "Typed in by a person.",
           "type": "string",
           "enum": [
@@ -552,6 +612,73 @@
         "currency": {
           "description": "A current ISO 4217 currency code, such as `GBP` (see [`CURRENCIES`]).",
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Product": {
+      "description": "One thing a shop sells.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "available": {
+          "description": "False when the store says it is sold out.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "description": "A path inside the pack, such as `images/products/1.jpg`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/Field_for_String"
+        },
+        "price": {
+          "description": "The lowest price it sells at (the cheapest variant).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Price"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "description": "Its page on the shop's own store, https.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false

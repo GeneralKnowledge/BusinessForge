@@ -1,0 +1,158 @@
+"""Products from a Shopify store's public product list.
+
+A Shopify store answers `/products.json` with its published products. Only the
+store's own address is used: the list, and the photos through the store's own
+`/cdn/shop/...` path (Shopify serves the same files there as on its CDN), so every
+request goes through `fetch.Site` and its rules (robots.txt, same site, budget,
+delay, size cap). Nothing is verified. A price is kept only when the page names
+the store's currency; the list itself doesn't.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from decimal import Decimal
+import urllib.parse
+
+from .currencies import CURRENCIES
+from .draft import _field, add_source, clean
+from .fetch import FetchRefused, Site
+
+MAX_PRODUCTS = 24  # the profile allows 60; a preview grid needs far fewer
+MAX_SHORT_TEXT = 120
+MAX_LONG_TEXT = 2000
+IMAGE_WIDTH = 600
+IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+_CURRENCY = re.compile(r'Shopify\.currency\s*=\s*\{[^}]*"active"\s*:\s*"([A-Z]{3})"')
+_AMOUNT = re.compile(r"^\d+(\.\d{1,2})?$")
+_CDN_PATH = re.compile(r"^/s/files/(?:\d+/)+(files|products)/([^/?#]+)$")
+
+
+def looks_like_shopify(html: str) -> bool:
+    return "cdn.shopify.com" in html or "Shopify.shop" in html or "/cdn/shop/" in html
+
+
+def store_currency(html: str) -> str | None:
+    m = _CURRENCY.search(html)
+    return m.group(1) if m and m.group(1) in CURRENCIES else None
+
+
+def own_image_url(src: str, store: str) -> str | None:
+    """The store's own address for a photo the list gives on Shopify's CDN (or already
+    on the store), at a preview width. None for anything else."""
+    parts = urllib.parse.urlsplit(urllib.parse.urljoin(store, src))
+    store_host = urllib.parse.urlsplit(store).hostname or ""
+    if parts.hostname == "cdn.shopify.com":
+        m = _CDN_PATH.match(parts.path)
+        if not m:
+            return None
+        path = f"/cdn/shop/{m.group(1)}/{m.group(2)}"
+    elif (parts.hostname or "").removeprefix("www.") == store_host.removeprefix("www.") and parts.path.startswith(
+            "/cdn/shop/"):
+        path = parts.path
+    else:
+        return None
+    base = urllib.parse.urlsplit(store)
+    return urllib.parse.urlunsplit((base.scheme, base.netloc, path, f"width={IMAGE_WIDTH}", ""))
+
+
+def _amount(text) -> str | None:
+    if not isinstance(text, str) or not _AMOUNT.match(text):
+        return None
+    whole, _, cents = text.partition(".")
+    return f"{whole}.{(cents + '00')[:2]}"
+
+
+def _cheapest(variants) -> str | None:
+    amounts = [a for a in (_amount(v.get("price")) for v in variants if isinstance(v, dict)) if a]
+    return min(amounts, key=Decimal) if amounts else None
+
+
+def _text(body_html) -> str | None:
+    if not isinstance(body_html, str):
+        return None
+    return clean(re.sub(r"<[^>]+>", " ", body_html))
+
+
+def read_products(data, store: str, currency: str | None, list_source: str, limit: int = MAX_PRODUCTS):
+    """Products (profile dicts, nothing verified) and the photo each wants, from a
+    parsed `/products.json`. Returns (products, [(index, image url)], notes)."""
+    notes: list[str] = []
+    items = data.get("products") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return [], [], ["products.json holds no product list"]
+    if currency is None:
+        notes.append("store currency not found on the page; product prices left out")
+    products, images = [], []
+    for item in items:
+        if len(products) >= limit:
+            notes.append(f"kept the first {limit} of {len(items)} products")
+            break
+        if not isinstance(item, dict):
+            continue
+        name = clean(item.get("title"))
+        handle = item.get("handle")
+        if not name or len(name) > MAX_SHORT_TEXT:
+            continue
+        p = {"name": _field(name, list_source, "feed", 0.9)}
+        variants = item.get("variants") if isinstance(item.get("variants"), list) else []
+        amount = _cheapest(variants)
+        if amount and currency:
+            p["price"] = _field({"amount": amount, "currency": currency}, list_source, "feed", 0.9)
+        if isinstance(handle, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", handle):
+            base = urllib.parse.urlsplit(store)
+            if base.scheme == "https":
+                p["url"] = _field(f"https://{base.netloc}/products/{handle}", list_source, "feed", 0.9)
+        text = _text(item.get("body_html"))
+        if text:
+            p["description"] = _field(text[:MAX_LONG_TEXT], list_source, "feed", 0.8)
+        flags = [v.get("available") for v in variants if isinstance(v, dict) and isinstance(v.get("available"), bool)]
+        if flags:
+            p["available"] = _field(any(flags), list_source, "feed", 0.9)
+        pics = item.get("images") if isinstance(item.get("images"), list) else []
+        src = next((i.get("src") for i in pics if isinstance(i, dict) and isinstance(i.get("src"), str)), None)
+        if src:
+            own = own_image_url(src, store)
+            if own:
+                images.append((len(products), own))
+            else:
+                notes.append(f"photo not on the store's own address, left out: {name}")
+        products.append(p)
+    return products, images, notes
+
+
+def add_shop(profile: dict, site: Site, store: str, home_html: str, limit: int = MAX_PRODUCTS):
+    """Reads the store's product list and photos into `profile["products"]`. Returns
+    (photos as {pack path: bytes}, notes). Any refusal is a note, never a crash."""
+    if not looks_like_shopify(home_html):
+        return {}, []
+    list_url = urllib.parse.urljoin(store, f"/products.json?limit={limit}")
+    try:
+        page = site.get(list_url)
+        data = json.loads(page.body.decode("utf-8"))
+    except FetchRefused as e:
+        return {}, [f"shop list not read: {e}"]
+    except ValueError:
+        return {}, [f"shop list not read: {list_url} is not JSON"]
+    sid = add_source(profile, page.url, page.fetched)
+    products, wanted, notes = read_products(data, store, store_currency(home_html), sid, limit)
+    photos: dict[str, bytes] = {}
+    for i, url in wanted:
+        try:
+            pic = site.get(url)
+        except FetchRefused as e:
+            notes.append(f"photo not read: {e}")
+            continue
+        ext = IMAGE_TYPES.get(pic.content_type.split(";")[0].strip().lower())
+        if not ext:
+            notes.append(f"photo not read: {url}: {pic.content_type or 'no type'}")
+            continue
+        path = f"images/products/{i + 1}.{ext}"
+        photos[path] = pic.body
+        pid = add_source(profile, pic.url, pic.fetched)
+        products[i]["image"] = _field(path, pid, "feed", 0.9)
+    if products:
+        profile["products"] = products
+    return photos, notes
