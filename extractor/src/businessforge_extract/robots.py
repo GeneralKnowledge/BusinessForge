@@ -95,6 +95,9 @@ class Rules:
     def allows(self, url: str) -> bool:
         parts = urllib.parse.urlsplit(url)
         target = _normalise(parts.path or "/") + (f"?{_normalise(parts.query)}" if parts.query else "")
+        # In a URL, * and $ are plain characters; in a rule they are operators, and a
+        # rule names the plain character as %2A or %24 (RFC 9309 2.2.3).
+        target = target.replace("*", "%2A").replace("$", "%24")
         if target == "/robots.txt":
             return True
         best: tuple[int, bool] | None = None

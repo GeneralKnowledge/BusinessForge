@@ -296,3 +296,11 @@ def test_text_is_cleaned_and_titles_trimmed():
     assert p["name"]["value"] == "Blue Sky Dental"
     from businessforge_extract.draft import slug
     assert slug("Caf\u00e9bar 1912") == "cafebar-1912"
+
+
+def test_robots_literal_star_and_dollar_in_urls():
+    from businessforge_extract.robots import Rules
+    r = Rules.parse("User-agent: *\nDisallow: /file-%2A.html\nDisallow: /foo-%24\n")
+    assert not r.allows("https://e.com/file-*.html")
+    assert not r.allows("https://e.com/foo-$")
+    assert r.allows("https://e.com/file-a.html")
