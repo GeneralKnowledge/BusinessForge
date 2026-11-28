@@ -273,8 +273,9 @@ def _flat(s: str) -> str:
 
 
 def _shown_as_price(amount: str, quote: str, signs: tuple[str, ...]) -> bool:
-    """The amount appears as a price: next to its currency sign or code ("£45", "45 GBP"),
-    or written with pence ("45.00"). A bare count ("for 2 people") is not a price."""
+    """The amount appears as a price: right next to its own currency sign or code ("£45",
+    "45 GBP"). A bare number ("for 2 people", "2.00") is not evidence of a price; a
+    page that prices without a currency sign leaves the price for the reviewer."""
     text = re.sub(r"(?<=\d),(?=\d{3})", "", quote.casefold())
     for m in _NUMBER.finditer(text):
         if Decimal(m.group(0)) != Decimal(amount) or _UNIT.match(text, m.end()):
@@ -282,15 +283,7 @@ def _shown_as_price(amount: str, quote: str, signs: tuple[str, ...]) -> bool:
         before, after = text[:m.start()].rstrip(), text[m.end():].lstrip()
         if any(before.endswith(sign) or after.startswith(sign) for sign in signs):
             return True
-        if re.fullmatch(r"\d+\.\d{2}", m.group(0)) and not any(
-                sign in text for sign in _OTHER_SIGNS if sign not in signs):
-            return True  # pence, and the quote names no other currency
     return False
-
-
-# Signs that name a currency on their own: a quote with one of these, other than the
-# claimed currency's own, can't support a price by its pence alone ("€2.00" isn't GBP).
-_OTHER_SIGNS = ("£", "€", "$", "¥", "₹", "gbp", "eur", "usd", "euro", "dollar")
 
 
 def _duration_in_quote(minutes: int, quote: str) -> bool:
