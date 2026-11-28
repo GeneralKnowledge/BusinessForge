@@ -39,6 +39,25 @@ Run 3 dropped 10 correct values through over-strict checks (a hyphenated service
 - **A live model run.** Run 3 used saved answers; the live API path has only the made-up-page test (README, "Release check").
 - **One category.** These five are mixed. The first market is riding schools: three riding schools are the next cohort, recorded as a separate table here.
 
-## Riding schools (next cohort)
+## Riding schools (cohort 2)
 
-Not run yet. Same columns as above.
+28 November 2026, extractor 00ffc81, `--category riding_school`, the same reading step as above (Claude Code on the laptop, no API calls, £0). Reading took about 10 seconds a site. One site was a best guess: no search result named its own website, so the address was matched by the business name and postcode on the page.
+
+| Business | Pages read | Contact | Services (priced) | Prices | Opening hours | Booking link | Values to review | Dropped | Review time | Outcome |
+|---|---|---|---|---|---|---|---|---|---|---|
+| R1 | 4 | phone, email, address; phone flagged (two formats of one number) | 4 (0) | none kept: one bare price on the page next to "email for lesson pricing", left out as ambiguous | 7 days, correct | none (bookings by email only) | 16 | 2 | not measured | needs review time |
+| R2 | 5 | phone, email, address; address flagged (written two ways on the site) | 9 (9) | 9 correct, each with its duration or group size | 5 days, Tue and Sun closed, correct | none | 39 | 2 | not measured | best result so far, but the business says it is fully booked |
+| R3 | 3 | phone, email, address | 8 (0) | none kept: "from" price lost with a dropped service | not on the site | none (bookings by phone) | 13 | 1 | not measured | needs work (no hours, no prices) |
+
+**Totals:** services on 3 of 3, prices on 9 of 21 services (all from one site), opening hours on 2 of 3, booking links on 0 of 3. No kept price or opening time was found to be wrong against its page.
+
+### What went wrong
+
+- **False price conflicts.** The checks flagged 4 pairs on R2 as "different prices" where each pair is one service at two durations or group sizes (30 and 45 minutes, 5 and 8 children). A price ladder is normal for lessons, so this would cost a reviewer time on every riding school.
+- **"½ hour" isn't read as a duration,** so one 30-minute lesson lost its duration.
+- **Two services dropped by the reading, not the checks:** the quotes cited were too short to contain the service name. One of them carried the only price on R3. A note was also dropped for paraphrasing the page ("maximum 2 riders" against "Maximum 2 Riders; Prices per person").
+- **One https address redirected to plain http,** and the fetch followed it through the same checks. Reading a public page over http is allowed; the pack records the http address.
+
+### What the profile can't hold
+
+Riding-school details found on these sites with nowhere to go: whether the school is taking new riders (R2 is not), payment and cancellation policies, a rider registration form before the first lesson, rider weight limit and minimum age, facilities (arenas, hat loan, parking), the booking channel when there is no booking page (email only, phone only), livery services, and a price list kept as a linked document (not read).
