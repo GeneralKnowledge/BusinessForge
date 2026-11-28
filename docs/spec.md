@@ -6,6 +6,8 @@ The full specification, with the review of the v1.0 plan, risks and legal notes,
 
 Show a local business a working native preview of its own app on Reuben's iPhone, made from its public website, before it has agreed to anything. The preview is a concept, labelled "Concept preview, not an official app", never published.
 
+Two markets share one platform (Reuben, 2026-11-28): service businesses, from their public website, and independent Shopify merchants, from their store's catalogue. Each gets its own template in the same preview. The Shopify plan and its stages are in [shop-preview.md](shop-preview.md).
+
 ## Milestones
 
 | | What | Where | Exit |
@@ -49,3 +51,4 @@ Defined in `crates/business-profile`; JSON Schema in `schemas/`. Every value is 
 | D2 | This repository: schema crate, extractor and docs only | Reuben, 2026-11-28 |
 | D2b | The preview is a Device Lab module in ixOS, not a separate app (slots are full) | proposed; see the ixOS spec |
 | D3 | Riding schools first, on the services template | proposed |
+| D6 | Both markets; the first Shopify deliverable is a branded shopping preview from the public catalogue, with merchant-authorised sync only after the sales gate | Reuben, 2026-11-28 |

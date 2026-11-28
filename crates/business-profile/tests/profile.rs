@@ -191,7 +191,7 @@ fn shirt() -> serde_json::Value {
     serde_json::json!({
         "name": {"value": "Wool scarf", "source": "s1", "method": "feed", "verified": false},
         "price": {"value": {"amount": "24.00", "currency": "GBP"}, "source": "s1", "method": "feed", "verified": false},
-        "image": {"value": "images/products/scarf.jpg", "source": "s1", "method": "feed", "verified": false},
+        "images": [{"value": "images/products/scarf.jpg", "source": "s1", "method": "feed", "verified": false}],
         "url": {"value": "https://example.com/products/wool-scarf", "source": "s1", "method": "feed", "verified": false},
         "available": {"value": true, "source": "s1", "method": "feed", "verified": false}
     })
@@ -221,13 +221,13 @@ fn products_are_checked_and_unverified_until_a_person_says() {
 fn bad_product_values_are_reported() {
     let mut bad = shirt();
     bad["price"]["value"]["amount"] = "24.999".into();
-    bad["image"]["value"] = "../escape.jpg".into();
+    bad["images"][0]["value"] = "../escape.jpg".into();
     bad["url"]["value"] = "http://example.com/products/x".into();
     let p = with_products(serde_json::json!([bad]));
     let found = problems(&p);
     for path in [
         "products[0].price.amount",
-        "products[0].image",
+        "products[0].images[0]",
         "products[0].url",
     ] {
         assert!(
@@ -244,4 +244,30 @@ fn product_count_is_capped() {
         .collect();
     let p = with_products(serde_json::Value::Array(many));
     assert!(problems(&p).iter().any(|m| m.starts_with("products:")));
+}
+
+#[test]
+fn variants_tags_and_updated_time_are_checked() {
+    let mut item = shirt();
+    item["product_type"] = serde_json::json!({"value": "Scarves", "source": "s1", "method": "feed", "verified": false});
+    item["tags"] =
+        serde_json::json!([{"value": "wool", "source": "s1", "method": "feed", "verified": false}]);
+    item["updated"] = serde_json::json!({"value": "2026-11-20T10:00:00Z", "source": "s1", "method": "feed", "verified": false});
+    item["variants"] = serde_json::json!([{
+        "name": {"value": "Navy", "source": "s1", "method": "feed", "verified": false},
+        "price": {"value": {"amount": "24.00", "currency": "GBP"}, "source": "s1", "method": "feed", "verified": false},
+        "available": {"value": false, "source": "s1", "method": "feed", "verified": false}
+    }]);
+    let p = with_products(serde_json::json!([item.clone()]));
+    assert_eq!(problems(&p), Vec::<String>::new());
+    assert!(p
+        .unverified()
+        .contains(&"products[0].variants[0].price".to_string()));
+    assert_eq!(p.products[0].variants[0].shown_price(), None);
+
+    item["updated"]["value"] = "2026-11-20 10:00".into();
+    let p = with_products(serde_json::json!([item]));
+    assert!(problems(&p)
+        .iter()
+        .any(|m| m.starts_with("products[0].updated")));
 }

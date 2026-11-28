@@ -22,6 +22,10 @@ pub const MAX_SHORT_TEXT: usize = 120;
 /// Longest description or note, in characters.
 pub const MAX_LONG_TEXT: usize = 2000;
 /// Most products one profile carries: a shop's range, not its whole catalogue.
+/// Most tags and variants kept for one product.
+pub const MAX_TAGS: usize = 20;
+pub const MAX_VARIANTS: usize = 100;
+pub const MAX_PRODUCT_IMAGES: usize = 6;
 pub const MAX_PRODUCTS: usize = 60;
 
 /// One business, as the preview will show it.
@@ -151,17 +155,57 @@ pub struct Product {
     /// The lowest price it sells at (the cheapest variant).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<Field<Price>>,
-    /// A path inside the pack, such as `images/products/1.jpg`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image: Option<Field<String>>,
+    /// Its photos, as paths inside the pack such as `images/products/1-1.jpg`;
+    /// the first is the main one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Field<String>>,
     /// Its page on the shop's own store, https.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<Field<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<Field<String>>,
-    /// False when the store says it is sold out.
+    /// Whether the store offers it for sale now (any variant). Not the
+    /// same as having stock: a store can sell with none in hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<Field<bool>>,
+    /// How many the store holds, across variants. Only a merchant-authorised
+    /// connection knows it; a public catalogue leaves it empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory_quantity: Option<Field<i64>>,
+    /// The store's own grouping, such as "Saddle pads".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_type: Option<Field<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<Field<String>>,
+    /// The sizes, colours or other options it comes in, as the store lists them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<Variant>,
+    /// When the store last changed it, RFC 3339 in UTC. With the source's
+    /// `fetched` time it says how current the product is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<Field<String>>,
+}
+
+/// One option of a product: "Full / Navy".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Variant {
+    pub name: Field<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<Field<Price>>,
+    /// Whether the store offers this option for sale now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<Field<bool>>,
+    /// Stock of this option; merchant-authorised connections only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory_quantity: Option<Field<i64>>,
+}
+
+impl Variant {
+    /// The price the preview may show: only a verified one.
+    pub fn shown_price(&self) -> Option<&Price> {
+        self.price.as_ref().filter(|p| p.verified).map(|p| &p.value)
+    }
 }
 
 impl Product {
@@ -404,11 +448,17 @@ impl Profile {
             if let Some(f) = &pr.price {
                 c.price(&format!("{p}.price"), f);
             }
-            if let Some(f) = &pr.image {
-                c.field(&format!("{p}.image"), f);
+            if pr.images.len() > MAX_PRODUCT_IMAGES {
+                c.problem(
+                    &format!("{p}.images"),
+                    format!("at most {MAX_PRODUCT_IMAGES} photos"),
+                );
+            }
+            for (j, f) in pr.images.iter().enumerate() {
+                c.field(&format!("{p}.images[{j}]"), f);
                 if !valid_pack_path(&f.value) {
                     c.problem(
-                        &format!("{p}.image"),
+                        &format!("{p}.images[{j}]"),
                         "must be a relative path inside the pack",
                     );
                 }
@@ -424,6 +474,46 @@ impl Profile {
             }
             if let Some(f) = &pr.available {
                 c.field(&format!("{p}.available"), f);
+            }
+            if let Some(f) = &pr.inventory_quantity {
+                c.field(&format!("{p}.inventory_quantity"), f);
+            }
+            if let Some(f) = &pr.product_type {
+                c.text(&format!("{p}.product_type"), f, MAX_SHORT_TEXT);
+            }
+            if pr.tags.len() > MAX_TAGS {
+                c.problem(&format!("{p}.tags"), format!("at most {MAX_TAGS} tags"));
+            }
+            for (j, f) in pr.tags.iter().enumerate() {
+                c.text(&format!("{p}.tags[{j}]"), f, MAX_SHORT_TEXT);
+            }
+            if pr.variants.len() > MAX_VARIANTS {
+                c.problem(
+                    &format!("{p}.variants"),
+                    format!("at most {MAX_VARIANTS} variants"),
+                );
+            }
+            for (j, v) in pr.variants.iter().enumerate() {
+                let q = format!("{p}.variants[{j}]");
+                c.text(&format!("{q}.name"), &v.name, MAX_SHORT_TEXT);
+                if let Some(f) = &v.price {
+                    c.price(&format!("{q}.price"), f);
+                }
+                if let Some(f) = &v.available {
+                    c.field(&format!("{q}.available"), f);
+                }
+                if let Some(f) = &v.inventory_quantity {
+                    c.field(&format!("{q}.inventory_quantity"), f);
+                }
+            }
+            if let Some(f) = &pr.updated {
+                c.field(&format!("{p}.updated"), f);
+                if !valid_utc_timestamp(&f.value) {
+                    c.problem(
+                        &format!("{p}.updated"),
+                        "must be an RFC 3339 UTC time such as 2026-11-28T10:00:00Z",
+                    );
+                }
             }
         }
 
@@ -543,6 +633,11 @@ impl Profile {
             note(format!("products[{i}].name"), pr.name.verified);
             if let Some(f) = &pr.price {
                 note(format!("products[{i}].price"), f.verified);
+            }
+            for (j, v) in pr.variants.iter().enumerate() {
+                if let Some(f) = &v.price {
+                    note(format!("products[{i}].variants[{j}].price"), f.verified);
+                }
             }
         }
         for (path, f) in [

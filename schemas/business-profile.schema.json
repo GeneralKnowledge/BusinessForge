@@ -451,6 +451,42 @@
       },
       "additionalProperties": false
     },
+    "Field_for_int64": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "Field_for_uint32": {
       "description": "A value with its provenance.",
       "type": "object",
@@ -624,7 +660,7 @@
       ],
       "properties": {
         "available": {
-          "description": "False when the store says it is sold out.",
+          "description": "Whether the store offers it for sale now (any variant). Not the same as having stock: a store can sell with none in hand.",
           "anyOf": [
             {
               "$ref": "#/definitions/Field_for_Boolean"
@@ -644,11 +680,18 @@
             }
           ]
         },
-        "image": {
-          "description": "A path inside the pack, such as `images/products/1.jpg`.",
+        "images": {
+          "description": "Its photos, as paths inside the pack such as `images/products/1-1.jpg`; the first is the main one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Field_for_String"
+          }
+        },
+        "inventory_quantity": {
+          "description": "How many the store holds, across variants. Only a merchant-authorised connection knows it; a public catalogue leaves it empty.",
           "anyOf": [
             {
-              "$ref": "#/definitions/Field_for_String"
+              "$ref": "#/definitions/Field_for_int64"
             },
             {
               "type": "null"
@@ -669,6 +712,34 @@
             }
           ]
         },
+        "product_type": {
+          "description": "The store's own grouping, such as \"Saddle pads\".",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Field_for_String"
+          }
+        },
+        "updated": {
+          "description": "When the store last changed it, RFC 3339 in UTC. With the source's `fetched` time it says how current the product is.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "url": {
           "description": "Its page on the shop's own store, https.",
           "anyOf": [
@@ -679,6 +750,13 @@
               "type": "null"
             }
           ]
+        },
+        "variants": {
+          "description": "The sizes, colours or other options it comes in, as the store lists them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Variant"
+          }
         }
       },
       "additionalProperties": false
@@ -739,6 +817,51 @@
         "url": {
           "description": "The `https` page or file.",
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Variant": {
+      "description": "One option of a product: \"Full / Navy\".",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "available": {
+          "description": "Whether the store offers this option for sale now.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inventory_quantity": {
+          "description": "Stock of this option; merchant-authorised connections only.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_int64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/Field_for_String"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Price"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from decimal import Decimal
 import urllib.parse
 
@@ -22,6 +23,9 @@ from .fetch import FetchRefused, Site
 MAX_PRODUCTS = 24  # the profile allows 60; a preview grid needs far fewer
 MAX_SHORT_TEXT = 120
 MAX_LONG_TEXT = 2000
+MAX_TAGS = 20
+MAX_VARIANTS = 100
+PHOTOS_PER_PRODUCT = 3  # the profile allows 6; three fill a product page
 IMAGE_WIDTH = 600
 # The preview reads PNG and JPEG only, so a photo is kept only when its bytes are one.
 IMAGE_MAGIC = {b"\xff\xd8\xff": "jpg", b"\x89PNG\r\n\x1a\n": "png"}
@@ -71,13 +75,60 @@ def _cheapest(variants) -> str | None:
     return min(amounts, key=Decimal) if amounts else None
 
 
+def _utc(stamp) -> str | None:
+    """Shopify's `2026-11-20T10:00:00+00:00` (any offset) as RFC 3339 UTC."""
+    if not isinstance(stamp, str):
+        return None
+    try:
+        when = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        return None  # no offset: the time zone would be a guess
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _tags(tags) -> list[str]:
+    if isinstance(tags, str):  # older stores give one comma-separated string
+        tags = tags.split(",")
+    if not isinstance(tags, list):
+        return []
+    out = []
+    for t in tags:
+        t = clean(t)
+        if t and len(t) <= MAX_SHORT_TEXT and t not in out:
+            out.append(t)
+    return out[:MAX_TAGS]
+
+
+def _variants(variants, currency: str | None, source: str) -> list[dict]:
+    """Each option as the store lists it. A lone "Default Title" is no option at all."""
+    real = [v for v in variants if isinstance(v, dict)]
+    if len(real) == 1 and clean(real[0].get("title")) in (None, "Default Title"):
+        return []
+    out = []
+    for v in real[:MAX_VARIANTS]:
+        name = clean(v.get("title"))
+        if not name or len(name) > MAX_SHORT_TEXT:
+            continue
+        entry = {"name": _field(name, source, "feed", 0.9)}
+        amount = _amount(v.get("price"))
+        if amount and currency:
+            entry["price"] = _field({"amount": amount, "currency": currency}, source, "feed", 0.9)
+        if isinstance(v.get("available"), bool):
+            entry["available"] = _field(v["available"], source, "feed", 0.9)
+        out.append(entry)
+    return out
+
+
 def _text(body_html) -> str | None:
     if not isinstance(body_html, str):
         return None
     return clean(re.sub(r"<[^>]+>", " ", body_html))
 
 
-def read_products(data, store: str, currency: str | None, list_source: str, limit: int = MAX_PRODUCTS):
+def read_products(data, store: str, currency: str | None, list_source: str, limit: int = MAX_PRODUCTS,
+                  photos: int = PHOTOS_PER_PRODUCT):
     """Products (profile dicts, nothing verified) and the photo each wants, from a
     parsed `/products.json`. Returns (products, [(index, image url)], notes)."""
     notes: list[str] = []
@@ -112,9 +163,21 @@ def read_products(data, store: str, currency: str | None, list_source: str, limi
         flags = [v.get("available") for v in variants if isinstance(v, dict) and isinstance(v.get("available"), bool)]
         if flags:
             p["available"] = _field(any(flags), list_source, "feed", 0.9)
+        kind = clean(item.get("product_type"))
+        if kind and len(kind) <= MAX_SHORT_TEXT:
+            p["product_type"] = _field(kind, list_source, "feed", 0.9)
+        tags = _tags(item.get("tags"))
+        if tags:
+            p["tags"] = [_field(t, list_source, "feed", 0.9) for t in tags]
+        options = _variants(variants, currency, list_source)
+        if options:
+            p["variants"] = options
+        updated = _utc(item.get("updated_at"))
+        if updated:
+            p["updated"] = _field(updated, list_source, "feed", 0.9)
         pics = item.get("images") if isinstance(item.get("images"), list) else []
-        src = next((i.get("src") for i in pics if isinstance(i, dict) and isinstance(i.get("src"), str)), None)
-        if src:
+        srcs = [i["src"] for i in pics if isinstance(i, dict) and isinstance(i.get("src"), str)]
+        for src in srcs[:photos]:
             own = own_image_url(src, store)
             if own:
                 images.append((len(products), own))
@@ -124,7 +187,8 @@ def read_products(data, store: str, currency: str | None, list_source: str, limi
     return products, images, notes
 
 
-def add_shop(profile: dict, site: Site, store: str, home_html: str, limit: int = MAX_PRODUCTS):
+def add_shop(profile: dict, site: Site, store: str, home_html: str, limit: int = MAX_PRODUCTS,
+             photos: int = PHOTOS_PER_PRODUCT):
     """Reads the store's product list and photos into `profile["products"]`. Returns
     (photos as {pack path: bytes}, notes). Any refusal is a note, never a crash."""
     if not looks_like_shopify(home_html):
@@ -138,8 +202,8 @@ def add_shop(profile: dict, site: Site, store: str, home_html: str, limit: int =
     except ValueError:
         return {}, [f"shop list not read: {list_url} is not JSON"]
     sid = add_source(profile, page.url, page.fetched)
-    products, wanted, notes = read_products(data, store, store_currency(home_html), sid, limit)
-    photos: dict[str, bytes] = {}
+    products, wanted, notes = read_products(data, store, store_currency(home_html), sid, limit, photos)
+    found: dict[str, bytes] = {}
     for i, url in wanted:
         try:
             pic = site.get(url)
@@ -150,10 +214,11 @@ def add_shop(profile: dict, site: Site, store: str, home_html: str, limit: int =
         if not ext:
             notes.append(f"photo not read: {url}: not a PNG or JPEG ({pic.content_type or 'no type'})")
             continue
-        path = f"images/products/{i + 1}.{ext}"
-        photos[path] = pic.body
+        shots = products[i].setdefault("images", [])
+        path = f"images/products/{i + 1}-{len(shots) + 1}.{ext}"
+        found[path] = pic.body
         pid = add_source(profile, pic.url, pic.fetched)
-        products[i]["image"] = _field(path, pid, "feed", 0.9)
+        shots.append(_field(path, pid, "feed", 0.9))
     if products:
         profile["products"] = products
-    return photos, notes
+    return found, notes
