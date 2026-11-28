@@ -10,8 +10,10 @@ same policy as a first request: address check, same site (or its www twin),
 robots.txt for that host, the page budget and the delay. Every body is read with
 a size cap, redirect bodies included.
 
-robots.txt: a 4xx answer means no rules (crawl allowed); a 5xx answer or a network
-failure stops the fetch and is not cached, so a later attempt retries (RFC 9309).
+robots.txt (RFC 9309, read by robots.py): a 4xx answer means no rules (crawl
+allowed); a 5xx answer or a network failure stops the fetch and is not cached, so a
+later attempt retries. Its redirects are followed through the same checks, and
+one that leaves the site stops the fetch.
 """
 
 from __future__ import annotations
@@ -22,9 +24,10 @@ import socket
 import ssl
 import time
 import urllib.parse
-import urllib.robotparser
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+
+from .robots import Rules
 
 USER_AGENT = "BusinessForge-extract/0.1 (preview research; obeys robots.txt)"
 MAX_BYTES = 2 * 1024 * 1024
@@ -115,7 +118,8 @@ def _request(url: str) -> Response:
     address = check_url(url)
     parts = urllib.parse.urlsplit(url)
     cls = _PinnedHTTPSConnection if parts.scheme == "https" else _PinnedHTTPConnection
-    conn = cls(parts.hostname, address, port=parts.port, timeout=TIMEOUT_SECONDS)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    conn = cls(parts.hostname, address, port=port, timeout=TIMEOUT_SECONDS)
     path = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
     try:
         conn.request("GET", path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
@@ -145,7 +149,7 @@ class Site:
     page_budget: int = DEFAULT_PAGE_BUDGET
     delay: float = DEFAULT_DELAY_SECONDS
     fetched: list[Page] = field(default_factory=list)
-    _robots: dict[str, urllib.robotparser.RobotFileParser] = field(default_factory=dict)
+    _robots: dict[str, Rules] = field(default_factory=dict)
     _requests: int = 0
     _last: float = 0.0
     _request = staticmethod(_request)
@@ -171,20 +175,33 @@ class Site:
         key = f"{parts.scheme}://{parts.netloc}"
         robots = self._robots.get(key)
         if robots is None:
-            robots = urllib.robotparser.RobotFileParser()
-            try:
-                resp = self._send(f"{key}/robots.txt")
-            except OSError as e:
-                raise FetchRefused(f"couldn't read robots.txt for {parts.netloc}: {e}") from e
-            if 200 <= resp.status < 300:
-                robots.parse(resp.body.decode("utf-8", "replace").splitlines())
-            elif 300 <= resp.status < 500:
-                # Unavailable (including a redirect we don't follow for robots.txt): no rules.
-                robots.parse([])
-            else:
-                raise FetchRefused(f"robots.txt for {parts.netloc} answered {resp.status}; try later")
+            robots = self._load_robots(key)
             self._robots[key] = robots
-        return robots.can_fetch(USER_AGENT, url)
+        return robots.allows(url)
+
+    def _load_robots(self, key: str) -> Rules:
+        """robots.txt for one authority. Redirects are followed (up to 5) through the
+        same checks, and the rules found apply to the original authority."""
+        url = f"{key}/robots.txt"
+        for _ in range(MAX_REDIRECTS + 1):
+            if not _same_site(urllib.parse.urlsplit(url).hostname or "", self._host()):
+                raise FetchRefused(f"robots.txt for {key} redirects off the site; not fetching")
+            try:
+                resp = self._send(url)
+            except (OSError, http.client.HTTPException) as e:
+                raise FetchRefused(f"couldn't read robots.txt for {key}: {e}") from e
+            if resp.status in (301, 302, 303, 307, 308):
+                location = resp.headers.get("Location")
+                if not location:
+                    raise FetchRefused(f"robots.txt for {key} redirected without a Location")
+                url = urllib.parse.urljoin(url, location)
+                continue
+            if 200 <= resp.status < 300:
+                return Rules.parse(resp.body.decode("utf-8", "replace"))
+            if 400 <= resp.status < 500:
+                return Rules()  # unavailable: no rules
+            raise FetchRefused(f"robots.txt for {key} answered {resp.status}; try later")
+        raise FetchRefused(f"robots.txt for {key}: more than {MAX_REDIRECTS} redirects")
 
     def get(self, url: str) -> Page:
         for _ in range(MAX_REDIRECTS + 1):

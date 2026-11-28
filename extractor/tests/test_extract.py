@@ -207,3 +207,57 @@ def test_connection_goes_to_the_checked_address(monkeypatch):
     with pytest.raises(ConnectionRefusedError):
         fetch._request("http://example.com/")
     assert connected == [("93.184.216.34", 80)]
+
+
+def test_robots_wildcards_are_obeyed():
+    site, calls = make_site({
+        "https://example.com/robots.txt": (200, {}, b"User-agent: *\nDisallow: /*\nAllow: /$\n"),
+        "https://example.com/": (200, {}, b"home"),
+    })
+    assert site.get("https://example.com/").body == b"home"
+    with pytest.raises(FetchRefused, match="robots"):
+        site.get("https://example.com/lessons")
+    assert "https://example.com/lessons" not in calls
+
+
+def test_robots_rules():
+    from businessforge_extract.robots import Rules
+    r = Rules.parse("User-agent: other\nDisallow: /\n\nUser-agent: *\nDisallow: /private\nAllow: /private/ok\n"
+                    "Disallow: /*.pdf$\n")
+    assert r.allows("https://e.com/")
+    assert not r.allows("https://e.com/private/x")
+    assert r.allows("https://e.com/private/ok/page")  # longer rule wins
+    assert not r.allows("https://e.com/files/a.pdf")
+    assert r.allows("https://e.com/files/a.pdf?x=1")
+    mine = Rules.parse("User-agent: *\nAllow: /\n\nUser-agent: BusinessForge-extract\nDisallow: /\n")
+    assert not mine.allows("https://e.com/")
+
+
+def test_robots_redirect_is_followed_on_site_and_refused_off_site():
+    site, calls = make_site({
+        "https://example.com/robots.txt": (301, {"Location": "https://www.example.com/robots.txt"}, b""),
+        "https://www.example.com/robots.txt": (200, {}, b"User-agent: *\nDisallow: /no\n"),
+    })
+    with pytest.raises(FetchRefused, match="robots"):
+        site.get("https://example.com/no")
+    assert calls == ["https://example.com/robots.txt", "https://www.example.com/robots.txt"]
+    site, _ = make_site({
+        "https://example.com/robots.txt": (302, {"Location": "https://cdn.elsewhere.example/robots.txt"}, b""),
+    })
+    with pytest.raises(FetchRefused, match="off the site"):
+        site.get("https://example.com/")
+
+
+def test_ipv6_literal_connects_on_the_default_port(monkeypatch):
+    import businessforge_extract.fetch as fetch
+    monkeypatch.setattr(fetch, "check_url", lambda url: "2606:2800:220:1:248:1893:25c8:1946")
+    connected = []
+
+    def fake_connect(addr, timeout=None):
+        connected.append(addr)
+        raise ConnectionRefusedError("test stops here")
+
+    monkeypatch.setattr(fetch.socket, "create_connection", fake_connect)
+    with pytest.raises(ConnectionRefusedError):
+        fetch._request("http://[2606:2800:220:1:248:1893:25c8:1946]/")
+    assert connected == [("2606:2800:220:1:248:1893:25c8:1946", 80)]

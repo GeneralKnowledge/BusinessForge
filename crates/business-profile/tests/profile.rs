@@ -149,8 +149,23 @@ fn contact_and_email_shapes() {
     p.actions.book.as_mut().unwrap().kind = business_profile::ActionKind::Contact;
     p.actions.book.as_mut().unwrap().value = "tel:+44 1506 000000".into();
     assert!(p.validate().is_ok());
+    p.actions.book.as_mut().unwrap().value = "tel:+44 1506 000000;ext=12".into();
+    assert!(p.validate().is_ok());
+    p.actions.book.as_mut().unwrap().value = "tel:+44 1506 000000;ext=".into();
+    assert!(p.validate().is_err());
     p.actions.book.as_mut().unwrap().value = "tel:call us".into();
     assert!(p.validate().is_err());
     let json = EXAMPLE.replace("hello@example.com", "hello@example");
     assert!(Profile::from_json(&json).is_err());
+}
+
+#[test]
+fn midnight_is_only_a_closing_time() {
+    let json = EXAMPLE.replace(
+        "\"09:00\", \"closes\": \"17:00\"",
+        "\"24:00\", \"closes\": \"02:00\"",
+    );
+    assert!(Profile::from_json(&json).is_err());
+    let json = EXAMPLE.replace("\"closes\": \"17:00\"", "\"closes\": \"24:00\"");
+    assert!(Profile::from_json(&json).is_ok());
 }

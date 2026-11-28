@@ -377,6 +377,7 @@ impl Profile {
             c.field(&p, f);
             match (minutes(&f.value.opens), minutes(&f.value.closes)) {
                 // closes before opens means it runs past midnight (22:00 to 02:00).
+                (Some(1440), Some(_)) => c.problem(&p, "24:00 is only a closing time"),
                 (Some(o), Some(cl)) if o != cl => {}
                 (Some(_), Some(_)) => c.problem(&p, "must not open and close at the same time"),
                 _ => c.problem(&p, "times must be HH:MM"),
@@ -588,6 +589,16 @@ fn contact_url(s: &str) -> bool {
         return valid_email(addr.split('?').next().unwrap_or(""));
     }
     if let Some(num) = s.strip_prefix("tel:") {
+        // An extension (RFC 3966 ";ext=123") is allowed and not counted.
+        let (num, ext) = match num.split_once(";ext=") {
+            Some((n, e)) => (n, Some(e)),
+            None => (num, None),
+        };
+        if ext
+            .is_some_and(|e| e.is_empty() || e.len() > 6 || !e.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return false;
+        }
         let digits = num.bytes().filter(|b| b.is_ascii_digit()).count();
         return (5..=15).contains(&digits)
             && num
