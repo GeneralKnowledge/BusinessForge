@@ -220,6 +220,16 @@ def test_robots_wildcards_are_obeyed():
     assert "https://example.com/lessons" not in calls
 
 
+def test_robots_disallow_everything_blocks_the_home_page():
+    site, calls = make_site({
+        "https://example.com/robots.txt": (200, {}, b"User-agent: *\nDisallow: /*\n"),
+        "https://example.com/": (200, {}, b"home"),
+    })
+    with pytest.raises(FetchRefused, match="robots"):
+        site.get("https://example.com/")
+    assert "https://example.com/" not in calls
+
+
 def test_robots_rules():
     from businessforge_extract.robots import Rules
     r = Rules.parse("User-agent: other\nDisallow: /\n\nUser-agent: *\nDisallow: /private\nAllow: /private/ok\n"
