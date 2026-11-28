@@ -261,3 +261,24 @@ def test_ipv6_literal_connects_on_the_default_port(monkeypatch):
     with pytest.raises(ConnectionRefusedError):
         fetch._request("http://[2606:2800:220:1:248:1893:25c8:1946]/")
     assert connected == [("2606:2800:220:1:248:1893:25c8:1946", 80)]
+
+
+def test_robots_paths_compare_in_one_spelling():
+    from businessforge_extract.robots import Rules
+    r = Rules.parse("User-agent: *\nDisallow: /private\nDisallow: /%C3%AF\nDisallow: /a%2fb\n")
+    assert not r.allows("https://e.com/%70rivate")
+    assert not r.allows("https://e.com/%c3%aF")
+    assert not r.allows("https://e.com/\u00ef")
+    assert not r.allows("https://e.com/a%2Fb")
+    assert r.allows("https://e.com/a/b")  # an encoded slash is not a separator
+    r = Rules.parse("User-agent: *\nAllow: /%C3%A9\nDisallow: /\u00e9/x\n")
+    assert not r.allows("https://e.com/%C3%A9/x")  # the longer rule, in the same spelling, wins
+
+
+def test_robots_wildcards_cannot_stall_matching():
+    import time
+    from businessforge_extract.robots import Rules
+    r = Rules.parse("User-agent: *\nDisallow: /" + "*a" * 30 + "b\n")
+    started = time.monotonic()
+    assert r.allows("https://e.com/" + "a" * 2000)
+    assert time.monotonic() - started < 1

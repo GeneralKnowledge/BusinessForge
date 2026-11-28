@@ -14,23 +14,56 @@ import urllib.parse
 PRODUCT_TOKEN = "businessforge-extract"
 
 
-def _pattern(path: str) -> re.Pattern[str]:
-    anchored = path.endswith("$")
-    if anchored:
-        path = path[:-1]
-    body = ".*".join(re.escape(_normalise(part)) for part in path.split("*"))
-    return re.compile(body + ("$" if anchored else ""))
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
 
 def _normalise(path: str) -> str:
-    """Percent-encodes what needs it and upper-cases escapes, so both sides compare alike."""
-    return re.sub(r"%[0-9a-f]{2}", lambda m: m.group(0).upper(),
-                  urllib.parse.quote(path, safe="/?=&;:@!$'()*+,-._~%"))
+    """One spelling for each path: non-ASCII and unsafe characters percent-encoded as
+    UTF-8, escapes of unreserved characters decoded (%70 is p), other escapes kept
+    and upper-cased (%2f stays %2F, so an encoded slash never becomes a separator)."""
+    encoded = urllib.parse.quote(path, safe="/?=&;:@!$'()*+,-._~%")
+
+    def fix(m: re.Match[str]) -> str:
+        ch = chr(int(m.group(1), 16))
+        return ch if ch in _UNRESERVED else m.group(0).upper()
+
+    return re.sub(r"%([0-9A-Fa-f]{2})", fix, encoded)
+
+
+def _matches(pattern: str, anchored: bool, path: str) -> bool:
+    """Wildcard match with `*` (any run) and an optional end anchor, in O(len(pattern)
+    x len(path)) at worst: no regular expressions, so no catastrophic backtracking."""
+    if not anchored:
+        pattern += "*"
+    p = t = 0
+    star = mark = -1
+    while t < len(path):
+        if p < len(pattern) and pattern[p] == "*":
+            star, mark = p, t
+            p += 1
+        elif p < len(pattern) and pattern[p] == path[t]:
+            p += 1
+            t += 1
+        elif star >= 0:
+            p = star + 1
+            mark += 1
+            t = mark
+        else:
+            return False
+    while p < len(pattern) and pattern[p] == "*":
+        p += 1
+    return p == len(pattern)
 
 
 class Rules:
     def __init__(self, rules: list[tuple[bool, str]] | None = None):
-        self._rules = [(allow, path, _pattern(path)) for allow, path in (rules or []) if path]
+        self._rules = []
+        for allow, path in rules or []:
+            if not path:
+                continue
+            anchored = path.endswith("$")
+            norm = _normalise(path[:-1] if anchored else path)
+            self._rules.append((allow, norm, anchored))
 
     @classmethod
     def parse(cls, text: str) -> Rules:
@@ -65,9 +98,9 @@ class Rules:
         if target == "/robots.txt":
             return True
         best: tuple[int, bool] | None = None
-        for allow, path, pattern in self._rules:
-            if pattern.match(target):
-                key = (len(path), allow)
+        for allow, norm, anchored in self._rules:
+            if _matches(norm, anchored, target):
+                key = (len(norm) + anchored, allow)
                 if best is None or key > best:
                     best = key
         return True if best is None else best[1]
