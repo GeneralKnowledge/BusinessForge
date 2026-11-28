@@ -8,11 +8,11 @@ The specification is [ixOS docs/research/business-to-app.md](https://github.com/
 |---|---|
 | `crates/business-profile` | The profile schema (version 0) in Rust: types, the validation rules, `export-schema` and `validate-profile` |
 | `schemas/business-profile.schema.json` | The JSON Schema exported from the crate. Generated; never edit it by hand |
-| `extractor/` | `businessforge-extract`: drafts a profile from a website's home page (Python) |
+| `extractor/` | `businessforge-extract`: drafts a profile from a website's home page (Python); `businessforge-builder`, a private web page on the laptop that turns an address into an importable pack ([docs/builder.md](docs/builder.md)) |
 | `fixtures/` | Made-up example profiles. Never a real business |
 | `docs/` | The spec summary and decisions |
 
-No server, database, dashboard or integrations until the gate. The iPhone preview lives in ixOS (`examples/business-preview`, hosted by Device Lab) and depends on `business-profile` by git.
+No server, database, dashboard or integrations until the gate. The one exception is the builder, a private test tool on Reuben's tailnet (his go-ahead, 2026-11-28). The iPhone preview lives in ixOS (`examples/business-preview`, hosted by Device Lab) and depends on `business-profile` by git.
 
 ## Using it
 

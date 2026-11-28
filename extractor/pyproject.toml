@@ -11,6 +11,7 @@ llm = ["anthropic>=2.14,<3"]
 
 [project.scripts]
 businessforge-extract = "businessforge_extract.cli:main"
+businessforge-builder = "businessforge_extract.builder:main"
 
 [build-system]
 requires = ["setuptools>=68"]

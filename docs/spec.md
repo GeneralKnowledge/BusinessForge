@@ -43,6 +43,7 @@ Defined in `crates/business-profile`; JSON Schema in `schemas/`. Every value is 
    **Shop** (done for Shopify): when the home page is a Shopify store, its public `/products.json` (up to 24 products) and each product's first photo are read through the same fetcher. Photos come from the store's own `/cdn/shop/...` address, never Shopify's CDN host, so the same-site and robots.txt rules hold; each photo is its own source, and a photo is kept only if its bytes are PNG or JPEG (what the preview reads). The currency comes from the page's `Shopify.currency`; without it, prices are left out. The request budget grows by one per product. `--products 0` skips it.
    **Not yet:** the logo, prices in PDFs or images, and pages that need JavaScript to show their text.
 5. **Review:** a person checks every value and sets `verified`. Measure the minutes.
+6. **Builder** (done, a private test tool): a web page on the laptop that runs steps 1 to 4 for an address and gives Device Lab an import link. See [builder.md](builder.md).
 
 ## Decisions
 
