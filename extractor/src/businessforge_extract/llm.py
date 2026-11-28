@@ -151,12 +151,12 @@ def _amount(raw: str | None) -> str | None:
     if raw is None:
         return None
     try:
-        value = Decimal(raw.replace(",", "").strip())
-    except InvalidOperation:
+        value = Decimal(str(raw).replace(",", "").strip())
+        if not value.is_finite() or value < 0 or value > Decimal("100000"):
+            return None
+        return f"{value.quantize(Decimal('0.01'))}"
+    except (InvalidOperation, ValueError):
         return None
-    if value < 0 or value > Decimal("100000"):
-        return None
-    return f"{value.quantize(Decimal('0.01'))}"
 
 
 def _hhmm(raw: str) -> str | None:
@@ -169,68 +169,160 @@ def _hhmm(raw: str) -> str | None:
     return f"{h:02d}:{mi:02d}"
 
 
-def _hour_in_quote(t: str, quote: str) -> bool:
-    """09:30 appears as 9:30, 9.30, 09:30, 0930; 13:00 also as 1pm or 1:00."""
-    h, m = int(t[:2]), int(t[3:])
-    hours = {h, h - 12 if h > 12 else h, 12 if h in (0, 24) else h}
+_NUMBER = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(?![\d])")
+_TIME = re.compile(
+    r"(?<![\d:.])(\d{1,2})(?:[:.](\d{2}))?(?![\d:])\s*(a\.?m\.?|p\.?m\.?)?"
+    r"|(?<![\d:.])(\d{2})(\d{2})(?![\d:.])")
+
+
+def _numbers(text: str) -> list[Decimal]:
+    """Every number in a text, with thousands commas removed."""
+    return [Decimal(n) for n in _NUMBER.findall(re.sub(r"(?<=\d),(?=\d{3})", "", text))]
+
+
+def _times_in(quote: str) -> set[int]:
+    """Every clock time a quote can mean, in minutes after midnight (0-1439).
+
+    "9.30" can mean 09:30 or 21:30; "5pm" means only 17:00; "1730" only 17:30.
+    """
     q = quote.casefold()
-    for hh in hours:
-        for pat in (rf"\b0?{hh}[:.]{m:02d}\b", rf"\b{hh:02d}{m:02d}\b") if m else (
-                rf"\b0?{hh}[:.]00\b", rf"\b0?{hh}\s*(am|pm|a\.m|p\.m)", rf"\b{hh:02d}00\b",
-                rf"(?<![\d:.])0?{hh}(?![\d:.])"):
-            if re.search(pat, q):
-                return True
-    if h in (12, 24, 0) and ("noon" in q or "midday" in q or "midnight" in q):
+    out: set[int] = set()
+    for m in _TIME.finditer(q):
+        if m.group(4):  # 0930, 1730
+            h, mi = int(m.group(4)), int(m.group(5))
+            if h <= 24 and mi <= 59:
+                out.add((h * 60 + mi) % 1440)
+            continue
+        h, mi, suffix = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").replace(".", "")
+        if h > 24 or mi > 59:
+            continue
+        if suffix:
+            if not 1 <= h <= 12:
+                continue
+            h = (h % 12) + (12 if suffix == "pm" else 0)
+            out.add(h * 60 + mi)
+        else:
+            out.add((h * 60 + mi) % 1440)
+            if 1 <= h < 12:
+                out.add((h + 12) * 60 + mi)
+    if "noon" in q or "midday" in q:
+        out.add(12 * 60)
+    if "midnight" in q:
+        out.add(0)
+    return out
+
+
+def _hour_in_quote(t: str, quote: str) -> bool:
+    """09:30 appears as 9:30, 9.30, 09:30, 0930 or 9.30am; 13:00 as 1pm, 1:00 or 13:00."""
+    return (int(t[:2]) * 60 + int(t[3:])) % 1440 in _times_in(quote)
+
+
+_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_DAY = r"(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)"
+_DAY_RE = re.compile(rf"\b{_DAY}\b")
+_RANGE_RE = re.compile(rf"\b{_DAY}\b\.?\s*(?:-|–|—|to|until|till|through|thru)\s*\b{_DAY}\b")
+
+
+def _day_index(word: str) -> int:
+    return next(i for i, d in enumerate(_DAYS) if d.startswith(word[:3]))
+
+
+def _day_in_quote(day: str, quote: str) -> bool:
+    """The quote names the day: itself, its short form, a range that covers it, or every day."""
+    q = quote.casefold()
+    want = _DAYS.index(day)
+    if re.search(r"\b(daily|every day|everyday|7 days|seven days|all week)\b", q):
         return True
+    if want < 5 and re.search(r"\bweekdays?\b", q):
+        return True
+    if want >= 5 and re.search(r"\bweekends?\b", q):
+        return True
+    if any(_day_index(m.group(1)) == want for m in _DAY_RE.finditer(q)):
+        return True
+    for m in _RANGE_RE.finditer(q):
+        a, b = _day_index(m.group(1)), _day_index(m.group(2))
+        if (want - a) % 7 <= (b - a) % 7:
+            return True
     return False
 
 
+def _flat(s: str) -> str:
+    """Letters and digits only, for comparing addresses across commas and line breaks."""
+    return re.sub(r"[\W_]+", "", _squash(s))
+
+
+def _duration_in_quote(minutes: int, quote: str) -> bool:
+    q = quote.casefold()
+    numbers = _numbers(q)
+    if Decimal(minutes) in numbers or Decimal(minutes) / 60 in numbers:
+        return True
+    words = {30: ("half an hour", "half hour"), 60: ("an hour", "one hour"), 90: ("an hour and a half",)}
+    return any(w in q for w in words.get(minutes, ()))
+
+
 def check(answer: dict, pages: dict[str, tuple[str, str]]) -> Reading:
-    """Keeps only claims whose quote is on the cited page and carries the value."""
+    """Keeps only claims whose quote is on the cited page and carries the value.
+
+    A service whose name isn't in its quote is dropped; a price, duration or note that
+    isn't is dropped on its own, and the service is kept without it.
+    """
     texts = {sid: _squash(text) for sid, (_, text) in pages.items()}
     out = Reading()
 
     def quoted(kind: str, item: dict) -> bool:
         sid, quote = item.get("source", ""), _squash(item.get("quote", ""))
+        label = item.get("name") or item.get("value") or item.get("day")
         if sid not in texts:
-            out.dropped.append(f"{kind} {item.get('name') or item.get('value') or item.get('day')!r}: cites unknown page {sid!r}")
+            out.dropped.append(f"{kind} {label!r}: cites unknown page {sid!r}")
             return False
         if not quote or quote not in texts[sid]:
-            out.dropped.append(f"{kind} {item.get('name') or item.get('value') or item.get('day')!r}: quote not found on {sid}")
+            out.dropped.append(f"{kind} {label!r}: quote not found on {sid}")
             return False
         return True
 
     for s in answer.get("services", []):
-        if not s.get("name", "").strip() or not quoted("service", s):
+        name = " ".join((s.get("name") or "").split())
+        if not name or not quoted("service", s):
             continue
-        svc = {"name": s["name"].strip(), "source": s["source"]}
-        amount, currency = _amount(s.get("price_amount")), (s.get("currency") or "").upper()
+        quote = _squash(s["quote"])
+        if _squash(name) not in quote:
+            out.dropped.append(f"service {name!r}: name is not in its quote")
+            continue
+        svc = {"name": name, "source": s["source"]}
         if s.get("price_amount") is not None:
-            quote = _squash(s["quote"])
-            if amount:
-                whole, frac = amount.split(".")
-                shown = rf"{whole}(?:\.00?)?" if frac == "00" else rf"{whole}\.{frac.rstrip('0')}0?"
+            amount, currency = _amount(s.get("price_amount")), (s.get("currency") or "").upper()
             signs = _CURRENCY_SIGNS.get(currency, (currency.casefold(),))
             if not amount or not re.fullmatch(r"[A-Z]{3}", currency):
-                out.dropped.append(f"price of {svc['name']!r}: {s.get('price_amount')!r} {currency!r} is not a price")
-            elif not re.search(rf"(?<![\d.]){shown}(?![\d])", quote.replace(",", "")):
-                out.dropped.append(f"price of {svc['name']!r}: {amount} is not in its quote")
+                out.dropped.append(f"price of {name!r}: {s.get('price_amount')!r} {currency!r} is not a price")
+            elif Decimal(amount) not in _numbers(quote):
+                out.dropped.append(f"price of {name!r}: {amount} is not in its quote")
             elif not any(sign in quote for sign in signs) and currency != "GBP":
-                out.dropped.append(f"price of {svc['name']!r}: currency {currency} is not shown in its quote")
+                out.dropped.append(f"price of {name!r}: currency {currency} is not shown in its quote")
             else:
                 svc["price"] = {"amount": amount, "currency": currency}
-        if isinstance(s.get("duration_minutes"), int) and 1 <= s["duration_minutes"] <= 1440:
-            svc["duration_minutes"] = s["duration_minutes"]
-        if s.get("notes") and s["notes"].strip():
-            svc["notes"] = s["notes"].strip()[:500]
+        minutes = s.get("duration_minutes")
+        if isinstance(minutes, int) and not isinstance(minutes, bool) and 1 <= minutes <= 1440:
+            if _duration_in_quote(minutes, quote):
+                svc["duration_minutes"] = minutes
+            else:
+                out.dropped.append(f"duration of {name!r}: {minutes} minutes is not in its quote")
+        notes = " ".join((s.get("notes") or "").split())
+        if notes:
+            if _squash(notes) in quote:
+                svc["notes"] = notes[:500]
+            else:
+                out.dropped.append(f"notes of {name!r}: {notes[:80]!r} is not in its quote")
         out.services.append(svc)
 
     for h in answer.get("hours", []):
-        if not quoted("hours", h):
+        if h.get("day") not in _DAYS or not quoted("hours", h):
             continue
         opens, closes = _hhmm(h.get("opens", "")), _hhmm(h.get("closes", ""))
         if not opens or not closes or opens == "24:00" or opens == closes:
             out.dropped.append(f"hours {h.get('day')}: {h.get('opens')!r}-{h.get('closes')!r} are not opening times")
+            continue
+        if not _day_in_quote(h["day"], h["quote"]):
+            out.dropped.append(f"hours {h['day']}: the day is not in its quote")
             continue
         if not (_hour_in_quote(opens, h["quote"]) and _hour_in_quote(closes, h["quote"])):
             out.dropped.append(f"hours {h['day']}: {opens}-{closes} not in its quote")
@@ -238,10 +330,14 @@ def check(answer: dict, pages: dict[str, tuple[str, str]]) -> Reading:
         out.hours.append({"day": h["day"], "opens": opens, "closes": closes, "source": h["source"]})
 
     for c in answer.get("contact", []):
-        value = " ".join(c.get("value", "").split())
-        if not value or not quoted(c.get("kind", "contact"), c):
+        value = " ".join((c.get("value") or "").split())
+        if not value or c.get("kind") not in ("phone", "email", "address") or not quoted(c["kind"], c):
             continue
-        if c["kind"] != "address" and _squash(value).replace(" ", "") not in _squash(c["quote"]).replace(" ", ""):
+        if c["kind"] == "address":
+            shown = _flat(value) in _flat(c["quote"])
+        else:
+            shown = _squash(value).replace(" ", "") in _squash(c["quote"]).replace(" ", "")
+        if not shown:
             out.dropped.append(f"{c['kind']} {value!r}: not in its quote")
             continue
         out.contact.append({"kind": c["kind"], "value": value, "source": c["source"]})
@@ -254,9 +350,9 @@ def conflicts(services: list[dict]) -> list[str]:
     found = []
     for i, s in enumerate(services):
         key = _squash(s["name"])
-        if key in seen and "price" in s and "price" in seen[key][1] and s["price"] != seen[key][1]["price"]:
+        if key not in seen or ("price" in s and "price" not in seen[key][1]):
+            seen[key] = (i, s)  # the first priced entry speaks for the name
+        elif "price" in s and s["price"] != seen[key][1]["price"]:
             j = seen[key][0]
             found.append(f"services[{j}] and services[{i}] ({s['name']!r}) have different prices")
-        elif key not in seen:
-            seen[key] = (i, s)
     return found

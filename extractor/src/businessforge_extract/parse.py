@@ -68,7 +68,30 @@ class PageFacts:
     text: str = ""  # the page as a reader sees it, one block per line
 
 
-_HIDDEN = {"script", "style", "noscript", "template", "svg", "head", "iframe"}
+_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.I)
+
+
+def decode(body: bytes, content_type: str = "") -> str:
+    """Page bytes as text: the HTTP charset, then a <meta> charset, then UTF-8, then cp1252."""
+    names = []
+    m = re.search(r"charset\s*=\s*[\"']?([A-Za-z0-9_.:-]+)", content_type or "", re.I)
+    if m:
+        names.append(m.group(1))
+    m = _META_CHARSET.search(body[:4096])
+    if m:
+        names.append(m.group(1).decode("ascii", "ignore"))
+    for name in names:
+        try:
+            return body.decode(name)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        return body.decode("cp1252", "replace")
+
+
+_HIDDEN = {"script", "style", "noscript", "template", "svg", "iframe"}
 _BLOCKS = {
     "p", "div", "section", "article", "li", "ul", "ol", "tr", "td", "th", "table", "br",
     "h1", "h2", "h3", "h4", "h5", "h6", "header", "footer", "nav", "main", "aside", "dt", "dd",

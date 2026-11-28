@@ -76,9 +76,13 @@ def pick_pages(base_url: str, facts: PageFacts, limit: int = 8) -> list[tuple[st
     site = _bare(urllib.parse.urlsplit(base_url).hostname or "")
     scored: dict[str, tuple[int, str]] = {}
     for href, text in facts.anchors or [(h, "") for h in facts.links]:
-        url = urllib.parse.urljoin(base_url, href.strip())
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme not in ("http", "https") or _bare(parts.hostname or "") != site:
+        try:  # a malformed link (bad IPv6 host, bad port) is skipped, not fatal
+            url = urllib.parse.urljoin(base_url, href.strip())
+            parts = urllib.parse.urlsplit(url)
+            host = parts.hostname or ""
+        except ValueError:
+            continue
+        if parts.scheme not in ("http", "https") or _bare(host) != site:
             continue
         # One spelling per page: the home page's host (www or not) and no trailing slash,
         # so /a and www/a/ aren't read twice.
@@ -106,11 +110,15 @@ def booking_links(base_url: str, facts: PageFacts) -> list[tuple[str, str]]:
     """Links to a booking provider, as (https url, provider name), in page order."""
     out: list[tuple[str, str]] = []
     for href in facts.links:
-        url = urllib.parse.urljoin(base_url, href.strip())
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "https" or not parts.hostname:
+        try:
+            url = urllib.parse.urljoin(base_url, href.strip())
+            parts = urllib.parse.urlsplit(url)
+            host = parts.hostname
+        except ValueError:
             continue
-        name = _provider(parts.hostname)
+        if parts.scheme != "https" or not host:
+            continue
+        name = _provider(host)
         if name and url not in (u for u, _ in out):
             out.append((url, name))
     return out

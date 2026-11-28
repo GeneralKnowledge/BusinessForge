@@ -285,17 +285,17 @@ def test_robots_wildcards_cannot_stall_matching():
 
 
 def test_text_is_cleaned_and_titles_trimmed():
-    html_page = """<title>Blue Sky Dental : Bathgate Dentists. New NHS patients welcome</title>
-    <script type="application/ld+json">{"@type": "HairSalon", "name": "Peter &amp; Bernard",
-      "address": {"streetAddress": "2 South Bridge Street\\nBathgate"}}</script>"""
+    html_page = """<title>Harbour Lane Dental : Kirkbrae Dentists. New patients welcome</title>
+    <script type="application/ld+json">{"@type": "HairSalon", "name": "Moss &amp; Wren",
+      "address": {"streetAddress": "4 Mill Wynd\\nKirkbrae"}}</script>"""
     p = draft_profile("https://example.com/", "2026-11-28T10:00:00Z", read_page(html_page))
-    assert p["name"]["value"] == "Peter & Bernard"
-    assert p["id"] == "peter-bernard"
-    assert p["contact"]["address"]["value"] == "2 South Bridge Street Bathgate"
+    assert p["name"]["value"] == "Moss & Wren"
+    assert p["id"] == "moss-wren"
+    assert p["contact"]["address"]["value"] == "4 Mill Wynd Kirkbrae"
     p = draft_profile("https://example.com/", "2026-11-28T10:00:00Z", read_page(html_page.split("<script")[0]))
-    assert p["name"]["value"] == "Blue Sky Dental"
+    assert p["name"]["value"] == "Harbour Lane Dental"
     from businessforge_extract.draft import slug
-    assert slug("Caf\u00e9bar 1912") == "cafebar-1912"
+    assert slug("Caf\u00e9 Lumen 1920") == "cafe-lumen-1920"
 
 
 def test_robots_literal_star_and_dollar_in_urls():

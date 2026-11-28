@@ -144,6 +144,9 @@ def add_page_facts(profile: dict, sid: str, facts: PageFacts) -> None:
         contact["phone"] = _field(clean(entity["telephone"]), sid, "jsonld", 0.95)
     if "address" not in contact and clean(address_text(entity.get("address"))):
         contact["address"] = _field(clean(address_text(entity["address"])), sid, "jsonld", 0.9)
+    email = clean(entity.get("email"))
+    if "email" not in contact and email and "@" in email:
+        contact["email"] = _field(email.removeprefix("mailto:"), sid, "jsonld", 0.95)
     links = contact_links(facts)
     if "phone" not in contact and "phone" in links:
         contact["phone"] = _field(links["phone"], sid, "html", 0.8)

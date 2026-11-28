@@ -168,7 +168,83 @@ def test_one_spelling_per_page_and_no_job_pages():
 
 def test_phone_in_text():
     from businessforge_extract.discover import phone_in_text
-    assert phone_in_text("Call us on 01506 630 600 today") == "01506 630 600"
-    assert phone_in_text("Tel: 01506 630600 or +44 (0)1506 630600") == "01506 630600"
+    assert phone_in_text("Call us on 01632 960 600 today") == "01632 960 600"
+    assert phone_in_text("Tel: 01632 960600 or +44 (0)1632 960600") == "01632 960600"
     assert phone_in_text("01506 111111 or 01506 222222") is None
     assert phone_in_text("Opened in 2019, 1200 patients") is None
+
+
+def one_service(**over):
+    item = {"name": "Cut", "price_amount": None, "currency": None, "duration_minutes": None, "notes": None,
+            "source": "s1", "quote": "Cut"}
+    item.update(over)
+    return {"services": [item], "hours": [], "contact": []}
+
+
+def test_price_matches_whole_numbers_only():
+    for amount, text, kept in (("45.00", "Cut £45", True), ("45.00", "Cut £45.00", True),
+                               ("45.00", "Cut £45.50", False), ("1200.00", "Cut £1,200", True),
+                               ("NaN", "Cut £45", False), ("Infinity", "Cut £45", False)):
+        pages = {"s1": ("https://e.com/", text)}
+        r = llm.check(one_service(price_amount=amount, currency="GBP", quote=text), pages)
+        assert ("price" in r.services[0]) is kept, (amount, text)
+
+
+def test_each_value_must_be_in_its_quote():
+    pages = {"s1": ("https://e.com/", "Cut and finish £30, 45 minutes, from")}
+    r = llm.check(one_service(name="Restyle", quote="Cut and finish £30"), pages)
+    assert r.services == [] and "name is not in its quote" in r.dropped[0]
+    r = llm.check(one_service(name="Cut and finish", price_amount="30", currency="GBP", duration_minutes=60,
+                              notes="students only", quote="Cut and finish £30, 45 minutes"), pages)
+    assert r.services == [{"name": "Cut and finish", "source": "s1", "price": {"amount": "30.00", "currency": "GBP"}}]
+    assert len(r.dropped) == 2, r.dropped
+    r = llm.check(one_service(name="Cut and finish", duration_minutes=45, quote="Cut and finish £30, 45 minutes"),
+                  pages)
+    assert r.services[0]["duration_minutes"] == 45
+
+
+def test_hours_need_the_day_and_the_right_half_of_the_day():
+    page = {"s1": ("https://e.com/", "Open Saturday and Sunday 9am - 5pm. Mon-Fri 9.30 to 17:30")}
+    def hours(day, opens, closes, quote):
+        return llm.check({"services": [], "contact": [], "hours": [
+            {"day": day, "opens": opens, "closes": closes, "source": "s1", "quote": quote}]}, page).hours
+    assert hours("monday", "09:00", "17:00", "Open Saturday and Sunday 9am - 5pm.") == []
+    assert hours("sunday", "09:00", "17:00", "Open Saturday and Sunday 9am - 5pm.")
+    assert hours("saturday", "21:00", "17:00", "Open Saturday and Sunday 9am - 5pm.") == []  # 9am is not 21:00
+    assert hours("wednesday", "09:30", "17:30", "Mon-Fri 9.30 to 17:30")
+    assert hours("saturday", "09:30", "17:30", "Mon-Fri 9.30 to 17:30") == []
+
+
+def test_conflicts_compare_against_the_first_priced_entry():
+    services = [{"name": "Cut", "source": "s1"},
+                {"name": "Cut", "price": {"amount": "20.00", "currency": "GBP"}, "source": "s2"},
+                {"name": "Cut", "price": {"amount": "25.00", "currency": "GBP"}, "source": "s3"}]
+    assert llm.conflicts(services) == ["services[1] and services[2] ('Cut') have different prices"]
+
+
+def test_malformed_links_are_skipped():
+    facts = read_page('<a href="http://[::1/prices">x</a><a href="https://[bad/book">b</a>'
+                      '<a href="/prices">Prices</a>')
+    assert pick_pages("https://example.com/", facts) == [("https://example.com/prices", "services")]
+    assert booking_links("https://example.com/", facts) == []
+
+
+def test_pages_are_decoded_by_their_charset():
+    from businessforge_extract.parse import decode
+    assert decode("Café".encode("cp1252"), "text/html; charset=windows-1252") == "Café"
+    assert decode(b'<meta charset="iso-8859-1">Caf\xe9') == '<meta charset="iso-8859-1">Café'
+    assert decode("Café".encode()) == "Café"
+    assert decode(b"Caf\xe9") == "Café"
+
+
+def test_home_page_links_and_entity_email_fill_gaps():
+    from businessforge_extract.draft import add_page_facts, draft_profile
+    home = read_page('<title>Example Yard</title><a href="tel:01632960000">Call</a>')
+    profile = draft_profile("https://example.com/", "2026-11-28T10:00:00Z", home)
+    add_page_facts(profile, "s1", home)
+    assert profile["contact"]["phone"]["value"] == "01632960000"
+    other = read_page('<script type="application/ld+json">{"@type": "LocalBusiness", "name": "Example Yard", '
+                      '"email": "yard@example.com"}</script><a href="mailto:other@example.com">x</a>')
+    add_page_facts(profile, "s2", other)
+    assert profile["contact"]["email"] == {"value": "yard@example.com", "source": "s2", "method": "jsonld",
+                                           "confidence": 0.95, "verified": False}

@@ -19,7 +19,7 @@ from pathlib import Path
 from .discover import booking_links, pick_pages
 from .draft import add_booking, add_page_facts, add_reading, add_source, draft_profile, unverified_paths
 from .fetch import DEFAULT_DELAY_SECONDS, DEFAULT_PAGE_BUDGET, FetchRefused, Site
-from .parse import read_page
+from .parse import decode, read_page
 
 CATEGORIES = ["riding_school", "hair_and_beauty", "trades", "professional_services", "other"]
 
@@ -46,8 +46,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     notes: list[str] = []
-    home_facts = read_page(home.body.decode("utf-8", "replace"))
+    home_facts = read_page(decode(home.body, home.content_type))
     profile = draft_profile(home.url, home.fetched, home_facts, args.category)
+    add_page_facts(profile, "s1", home_facts)  # tel:/mailto: links and text phone on the home page too
     texts = {"s1": (home.url, home_facts.text)}
     read = [("s1", home.url, home_facts)]
 
@@ -63,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         if any(page.url == u for _, u, _ in read):
             continue
         sid = add_source(profile, page.url, page.fetched)
-        facts = read_page(page.body.decode("utf-8", "replace"))
+        facts = read_page(decode(page.body, page.content_type))
         add_page_facts(profile, sid, facts)
         texts[sid] = (page.url, facts.text)
         read.append((sid, page.url, facts))
