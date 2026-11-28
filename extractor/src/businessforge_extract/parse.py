@@ -64,6 +64,15 @@ class PageFacts:
     jsonld: list[dict] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
     icons: list[str] = field(default_factory=list)
+    anchors: list[tuple[str, str]] = field(default_factory=list)  # (href, link text)
+    text: str = ""  # the page as a reader sees it, one block per line
+
+
+_HIDDEN = {"script", "style", "noscript", "template", "svg", "head", "iframe"}
+_BLOCKS = {
+    "p", "div", "section", "article", "li", "ul", "ol", "tr", "td", "th", "table", "br",
+    "h1", "h2", "h3", "h4", "h5", "h6", "header", "footer", "nav", "main", "aside", "dt", "dd",
+}
 
 
 class _Collector(HTMLParser):
@@ -73,9 +82,17 @@ class _Collector(HTMLParser):
         self._in_title = False
         self._in_jsonld = False
         self._buf: list[str] = []
+        self._hidden = 0
+        self._text: list[str] = []
+        self._anchor: list[str] | None = None
+        self._anchor_href = ""
 
     def handle_starttag(self, tag, attrs):
         a = {k.lower(): (v or "") for k, v in attrs}
+        if tag in _HIDDEN:
+            self._hidden += 1
+        if tag in _BLOCKS:
+            self._text.append("\n")
         if tag == "title":
             self._in_title, self._buf = True, []
         elif tag == "meta":
@@ -86,14 +103,31 @@ class _Collector(HTMLParser):
             self._in_jsonld, self._buf = True, []
         elif tag == "a" and a.get("href"):
             self.facts.links.append(a["href"])
+            self._anchor, self._anchor_href = [a.get("aria-label", "")], a["href"]
         elif tag == "link" and "icon" in a.get("rel", "").lower() and a.get("href"):
             self.facts.icons.append(a["href"])
 
     def handle_data(self, data):
         if self._in_title or self._in_jsonld:
             self._buf.append(data)
+        elif not self._hidden:
+            self._text.append(data)
+            if self._anchor is not None:
+                self._anchor.append(data)
+
+    def close(self):
+        super().close()
+        lines = (" ".join(line.split()) for line in "".join(self._text).splitlines())
+        self.facts.text = "\n".join(line for line in lines if line)
 
     def handle_endtag(self, tag):
+        if tag in _HIDDEN and self._hidden:
+            self._hidden -= 1
+        if tag in _BLOCKS:
+            self._text.append("\n")
+        if tag == "a" and self._anchor is not None:
+            self.facts.anchors.append((self._anchor_href, " ".join(" ".join(self._anchor).split())))
+            self._anchor = None
         if tag == "title" and self._in_title:
             self._in_title = False
             self.facts.title = " ".join("".join(self._buf).split()) or None

@@ -282,3 +282,17 @@ def test_robots_wildcards_cannot_stall_matching():
     started = time.monotonic()
     assert r.allows("https://e.com/" + "a" * 2000)
     assert time.monotonic() - started < 1
+
+
+def test_text_is_cleaned_and_titles_trimmed():
+    html_page = """<title>Blue Sky Dental : Bathgate Dentists. New NHS patients welcome</title>
+    <script type="application/ld+json">{"@type": "HairSalon", "name": "Peter &amp; Bernard",
+      "address": {"streetAddress": "2 South Bridge Street\\nBathgate"}}</script>"""
+    p = draft_profile("https://example.com/", "2026-11-28T10:00:00Z", read_page(html_page))
+    assert p["name"]["value"] == "Peter & Bernard"
+    assert p["id"] == "peter-bernard"
+    assert p["contact"]["address"]["value"] == "2 South Bridge Street Bathgate"
+    p = draft_profile("https://example.com/", "2026-11-28T10:00:00Z", read_page(html_page.split("<script")[0]))
+    assert p["name"]["value"] == "Blue Sky Dental"
+    from businessforge_extract.draft import slug
+    assert slug("Caf\u00e9bar 1912") == "cafebar-1912"
