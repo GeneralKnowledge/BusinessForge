@@ -6,7 +6,7 @@ The full specification, with the review of the v1.0 plan, risks and legal notes,
 
 Show a local business a working native preview of its own app on Reuben's iPhone, made from its public website, before it has agreed to anything. The preview is a concept, labelled "Concept preview, not an official app", never published.
 
-Two markets share one platform (Reuben, 2026-11-28): service businesses, from their public website, and independent Shopify merchants, from their store's catalogue. Each gets its own template in the same preview. The Shopify plan and its stages are in [shop-preview.md](shop-preview.md).
+Two markets share one platform (Reuben, 2026-11-28): service businesses, from their public website, and independent Shopify merchants, from their store's catalogue. Each gets its own template in the same preview. The Shopify plan and its stages are in [shop-preview.md](shop-preview.md); how the market is tested is in [shopify-validation.md](shopify-validation.md).
 
 ## Milestones
 
