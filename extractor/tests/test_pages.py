@@ -155,3 +155,20 @@ def test_whole_run_with_fake_model(tmp_path, monkeypatch):
     review = (out / "review.txt").read_text()
     assert "services[0].price" in review and "booking provider: Fresha" in review
     assert (out / "pages" / "s2.txt").read_text().startswith("https://example.com/lessons")
+
+
+def test_one_spelling_per_page_and_no_job_pages():
+    from businessforge_extract.parse import PageFacts
+    facts = PageFacts(anchors=[("https://e.com/treatments/hygienist", "Hygienist"),
+                               ("https://www.e.com/treatments/hygienist/", "Hygienist"),
+                               ("/join-our-team", "Join our team"), ("/membership", "Join")])
+    urls = [u for u, _ in pick_pages("https://www.e.com/", facts)]
+    assert urls == ["https://www.e.com/membership", "https://www.e.com/treatments/hygienist"]
+
+
+def test_phone_in_text():
+    from businessforge_extract.discover import phone_in_text
+    assert phone_in_text("Call us on 01506 630 600 today") == "01506 630 600"
+    assert phone_in_text("Tel: 01506 630600 or +44 (0)1506 630600") == "01506 630600"
+    assert phone_in_text("01506 111111 or 01506 222222") is None
+    assert phone_in_text("Opened in 2019, 1200 patients") is None

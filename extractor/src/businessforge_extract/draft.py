@@ -23,7 +23,10 @@ def clean(value) -> str | None:
     `&amp;`), runs of whitespace and line breaks made single spaces."""
     if not isinstance(value, str):
         return None
-    text = re.sub(r"\s+", " ", html.unescape(value)).strip()
+    once = html.unescape(value)
+    if "&" in once:  # some sites escape twice ("&amp;amp;")
+        once = html.unescape(once)
+    text = re.sub(r"\s+", " ", once).strip()
     return text or None
 
 
@@ -146,6 +149,12 @@ def add_page_facts(profile: dict, sid: str, facts: PageFacts) -> None:
         contact["phone"] = _field(links["phone"], sid, "html", 0.8)
     if "email" not in contact and "email" in links:
         contact["email"] = _field(links["email"], sid, "html", 0.8)
+    if "phone" not in contact:
+        from .discover import phone_in_text
+
+        number = phone_in_text(facts.text)
+        if number:
+            contact["phone"] = _field(number, sid, "html", 0.6)
     if not contact:
         del profile["contact"]
 

@@ -23,7 +23,8 @@ _TOPICS = {
 }
 _SKIP = re.compile(r"\.(pdf|jpe?g|png|gif|webp|svg|zip|docx?|xlsx?|mp4|mp3)$", re.I)
 _SKIP_WORDS = ("privacy", "cookie", "terms", "login", "account", "cart", "basket", "checkout", "wp-admin",
-               "feed", "tag/", "category/", "author/", "blog/")
+               "feed", "tag/", "category/", "author/", "blog/", "join-our-team", "join our team", "careers",
+               "vacanc", "jobs", "recruit")
 
 # Booking and ordering providers small businesses use. A link to one of these is the
 # business's booking page, not a page to fetch.
@@ -79,7 +80,11 @@ def pick_pages(base_url: str, facts: PageFacts, limit: int = 8) -> list[tuple[st
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("http", "https") or _bare(parts.hostname or "") != site:
             continue
-        url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
+        # One spelling per page: the home page's host (www or not) and no trailing slash,
+        # so /a and www/a/ aren't read twice.
+        home = urllib.parse.urlsplit(base_url)
+        url = urllib.parse.urlunsplit(
+            (home.scheme, home.netloc, (parts.path or "/").rstrip("/") or "/", parts.query, ""))
         path = parts.path.lower()
         if url.rstrip("/") == base_url.rstrip("/") or _SKIP.search(path):
             continue
@@ -126,3 +131,14 @@ def contact_links(facts: PageFacts) -> dict[str, str]:
             if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", addr):
                 found["email"] = addr
     return found
+
+
+_UK_PHONE = re.compile(r"(?<![\d+])(?:\+44\s?\(?0?\)?\s?|0)(?:\d\s?){9,10}(?!\d)")
+
+
+def phone_in_text(text: str) -> str | None:
+    """The phone number a page's text gives, when it gives exactly one (UK formats)."""
+    found: dict[str, str] = {}
+    for m in _UK_PHONE.finditer(text):
+        found.setdefault(re.sub(r"\D", "", m.group(0)).removeprefix("44").lstrip("0"), m.group(0).strip())
+    return next(iter(found.values())) if len(found) == 1 else None
