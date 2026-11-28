@@ -35,6 +35,8 @@ Reuben asked for this on 2026-11-28. The preview should take its look from the s
 - **Shape:** `--buttons-radius`, `--inputs-radius`, card and media corner radii, and border widths.
 - **Logo and hero:** the header logo (`/cdn/shop/files/...`), the first image banner section, the favicon, and `og:image`.
 
+**Built (BusinessForge, Stage 1):** the profile fields below and `extractor/.../theme.py`, which reads the tokens from the home page's inline styles (no stylesheets yet). Applying them in the preview is next.
+
 **What the profile gains** (all optional, each a `Field` with method `css` and its source):
 - `branding.background` and `branding.text`, plus the existing `primary` (buttons) and `accent` (links).
 - `branding.heading_font` and `branding.body_font`, recorded as a style (serif, sans, rounded, mono) as well as the family name.

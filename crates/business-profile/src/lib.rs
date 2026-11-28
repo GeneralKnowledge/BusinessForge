@@ -126,6 +126,40 @@ pub struct Branding {
     /// A path inside the profile pack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hero: Option<Field<String>>,
+    /// The page's background colour, `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Field<String>>,
+    /// The body text colour, `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<Field<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_font: Option<Field<Font>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_font: Option<Field<Font>>,
+    /// Corner radius of buttons and cards, in points (0 to 64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<Field<u32>>,
+    /// The site's theme as it names itself, such as "Dawn 15.0.0", for the reviewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Field<String>>,
+}
+
+/// A typeface as the site names it, and its broad style, which is what the
+/// preview matches to a system face. The font files themselves are never copied.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Font {
+    pub family: String,
+    pub style: FontStyle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FontStyle {
+    Sans,
+    Serif,
+    Rounded,
+    Mono,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -399,6 +433,8 @@ impl Profile {
         for (path, f) in [
             ("branding.primary", &self.branding.primary),
             ("branding.accent", &self.branding.accent),
+            ("branding.background", &self.branding.background),
+            ("branding.text", &self.branding.text),
         ] {
             if let Some(f) = f {
                 c.field(path, f);
@@ -406,6 +442,27 @@ impl Profile {
                     c.problem(path, "must be #RRGGBB");
                 }
             }
+        }
+        for (path, f) in [
+            ("branding.heading_font", &self.branding.heading_font),
+            ("branding.body_font", &self.branding.body_font),
+        ] {
+            if let Some(f) = f {
+                c.field(path, f);
+                let len = f.value.family.chars().count();
+                if f.value.family.trim().is_empty() || len > 80 {
+                    c.problem(&format!("{path}.family"), "must be 1 to 80 characters");
+                }
+            }
+        }
+        if let Some(f) = &self.branding.corner_radius {
+            c.field("branding.corner_radius", f);
+            if f.value > 64 {
+                c.problem("branding.corner_radius", "must be 0 to 64");
+            }
+        }
+        if let Some(f) = &self.branding.theme {
+            c.text("branding.theme", f, MAX_SHORT_TEXT);
         }
         for (path, f) in [
             ("branding.logo", &self.branding.logo),
@@ -612,10 +669,24 @@ impl Profile {
             ("branding.accent", &self.branding.accent),
             ("branding.logo", &self.branding.logo),
             ("branding.hero", &self.branding.hero),
+            ("branding.background", &self.branding.background),
+            ("branding.text", &self.branding.text),
+            ("branding.theme", &self.branding.theme),
         ] {
             if let Some(f) = f {
                 note(path.into(), f.verified);
             }
+        }
+        for (path, f) in [
+            ("branding.heading_font", &self.branding.heading_font),
+            ("branding.body_font", &self.branding.body_font),
+        ] {
+            if let Some(f) = f {
+                note(path.into(), f.verified);
+            }
+        }
+        if let Some(f) = &self.branding.corner_radius {
+            note("branding.corner_radius".into(), f.verified);
         }
         for (i, s) in self.services.iter().enumerate() {
             note(format!("services[{i}].name"), s.name.verified);

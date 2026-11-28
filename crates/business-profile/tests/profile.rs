@@ -271,3 +271,34 @@ fn variants_tags_and_updated_time_are_checked() {
         .iter()
         .any(|m| m.starts_with("products[0].updated")));
 }
+
+#[test]
+fn theme_tokens_are_checked() {
+    let mut v: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+    let f = |value: serde_json::Value| serde_json::json!({"value": value, "source": "s1", "method": "css", "verified": false});
+    v["branding"]["background"] = f("#FFFFFF".into());
+    v["branding"]["text"] = f("#121212".into());
+    v["branding"]["heading_font"] = f(serde_json::json!({"family": "Assistant", "style": "sans"}));
+    v["branding"]["corner_radius"] = f(8.into());
+    v["branding"]["theme"] = f("Dawn 15.0.0".into());
+    let p: Profile = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(problems(&p), Vec::<String>::new());
+    assert!(p
+        .unverified()
+        .contains(&"branding.heading_font".to_string()));
+
+    v["branding"]["text"] = f("black".into());
+    v["branding"]["corner_radius"] = f(200.into());
+    let p: Profile = serde_json::from_value(v).unwrap();
+    let found = problems(&p);
+    assert!(
+        found.iter().any(|m| m.starts_with("branding.text")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|m| m.starts_with("branding.corner_radius")),
+        "{found:?}"
+    );
+}

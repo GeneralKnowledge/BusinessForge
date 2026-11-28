@@ -25,6 +25,7 @@ from .discover import booking_links, pick_pages
 from .draft import add_booking, add_page_facts, add_reading, add_source, draft_profile, unverified_paths
 from .fetch import DEFAULT_DELAY_SECONDS, DEFAULT_PAGE_BUDGET, FetchRefused, Site
 from .parse import decode, read_page
+from .theme import add_theme
 from .shop import MAX_PRODUCTS, PHOTOS_PER_PRODUCT, add_shop
 
 CATEGORIES = ["riding_school", "hair_and_beauty", "trades", "professional_services", "shop", "other"]
@@ -60,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     home_facts = read_page(decode(home.body, home.content_type))
     profile = draft_profile(home.url, home.fetched, home_facts, args.category)
     add_page_facts(profile, "s1", home_facts)  # tel:/mailto: links and text phone on the home page too
+    add_theme(profile, "s1", decode(home.body, home.content_type))  # a Shopify theme's colours, fonts, corners
     texts = {"s1": (home.url, home_facts.text)}
     read = [("s1", home.url, home_facts)]
 

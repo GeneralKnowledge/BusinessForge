@@ -193,6 +193,48 @@
             }
           ]
         },
+        "background": {
+          "description": "The page's background colour, `#RRGGBB`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "body_font": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Font"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "corner_radius": {
+          "description": "Corner radius of buttons and cards, in points (0 to 64).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_uint32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "heading_font": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_Font"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hero": {
           "description": "A path inside the profile pack.",
           "anyOf": [
@@ -217,6 +259,28 @@
         },
         "primary": {
           "description": "`#RRGGBB`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "The body text colour, `#RRGGBB`.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Field_for_String"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "theme": {
+          "description": "The site's theme as it names itself, such as \"Dawn 15.0.0\", for the reviewer.",
           "anyOf": [
             {
               "$ref": "#/definitions/Field_for_String"
@@ -337,6 +401,41 @@
         },
         "value": {
           "type": "boolean"
+        },
+        "verified": {
+          "description": "True only once a person has checked the value.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field_for_Font": {
+      "description": "A value with its provenance.",
+      "type": "object",
+      "required": [
+        "method",
+        "source",
+        "value"
+      ],
+      "properties": {
+        "confidence": {
+          "description": "The extractor's confidence, 0 to 1. Not a calibrated probability.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "method": {
+          "$ref": "#/definitions/Method"
+        },
+        "source": {
+          "description": "An id in [`Profile::sources`].",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/Font"
         },
         "verified": {
           "description": "True only once a person has checked the value.",
@@ -523,6 +622,32 @@
         }
       },
       "additionalProperties": false
+    },
+    "Font": {
+      "description": "A typeface as the site names it, and its broad style, which is what the preview matches to a system face. The font files themselves are never copied.",
+      "type": "object",
+      "required": [
+        "family",
+        "style"
+      ],
+      "properties": {
+        "family": {
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/definitions/FontStyle"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FontStyle": {
+      "type": "string",
+      "enum": [
+        "sans",
+        "serif",
+        "rounded",
+        "mono"
+      ]
     },
     "Method": {
       "description": "How a value was found.",

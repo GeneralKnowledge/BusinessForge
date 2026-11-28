@@ -34,9 +34,21 @@ LIST = {"products": [
 
 
 def test_currency_comes_only_from_the_page():
-    assert store_currency(HOME.decode()) == "GBP"
-    assert store_currency("<p>£10</p>") is None
-    assert store_currency('Shopify.currency = {"active":"XXX"}') is None
+    assert store_currency(HOME.decode()) == ("GBP", None)
+    assert store_currency("<p>£10</p>")[0] is None
+    assert store_currency('Shopify.currency = {"active":"XXX"}')[0] is None
+    # Other ways a storefront names it.
+    assert store_currency('ShopifyAnalytics.meta = {"page":{},"currency":"EUR"};')[0] == "EUR"
+    assert store_currency('<meta property="og:price:currency" content="USD">')[0] == "USD"
+
+
+def test_converted_or_conflicting_currency_gives_no_prices():
+    converted = 'Shopify.currency = {"active":"EUR","rate":"1.1634"};'
+    code, why = store_currency(converted)
+    assert code is None and "converted" in why
+    both = 'Shopify.currency = {"active":"GBP","rate":"1.0"}; <meta property="og:price:currency" content="EUR">'
+    code, why = store_currency(both)
+    assert code is None and "several" in why
 
 
 def test_photos_stay_on_the_store():
@@ -46,6 +58,20 @@ def test_photos_stay_on_the_store():
         "https://example-tack.com/cdn/shop/files/b.jpg?width=600"
     assert own_image_url("https://cdn.shopify.com/other/x.jpg", STORE) is None
     assert own_image_url("https://elsewhere.example/x.jpg", STORE) is None
+
+
+def test_from_price_skips_sold_out_options():
+    item = {"title": "Rug", "handle": "rug", "variants": [
+        {"title": "Small", "price": "20.00", "available": False},
+        {"title": "Large", "price": "35.00", "available": True}]}
+    products, _, _ = read_products({"products": [item]}, STORE, "GBP", "s2")
+    assert products[0]["price"]["value"]["amount"] == "35.00"
+    # All sold out: the cheapest of them, marked not for sale.
+    for v in item["variants"]:
+        v["available"] = False
+    products, _, _ = read_products({"products": [item]}, STORE, "GBP", "s2")
+    assert products[0]["price"]["value"]["amount"] == "20.00"
+    assert products[0]["available"]["value"] is False
 
 
 def test_products_without_a_currency_have_no_price():
@@ -133,3 +159,23 @@ def test_a_site_that_is_not_a_shop_asks_for_no_list(tmp_path, monkeypatch):
     monkeypatch.setattr(Site, "__init__", spy)
     assert cli.main(["https://example.com/", "--out", str(tmp_path / "p")]) == 0
     assert not any("products.json" in u for u in asked)
+
+
+def test_photo_addresses_that_never_answer_stop_early(monkeypatch):
+    from businessforge_extract.shop import add_shop
+    items = [{"title": f"Item {n}", "handle": f"item-{n}", "variants": [{"price": "5"}],
+              "images": [{"src": f"https://cdn.shopify.com/s/files/1/0001/files/{n}.jpg"}]} for n in range(6)]
+    asked = []
+    monkeypatch.setattr(Site, "__init__", fake_site({
+        "https://example-tack.com/robots.txt": (404, {}, b""),
+        "https://example-tack.com/products.json?limit=24": (200, {}, json.dumps({"products": items}).encode()),
+    }))
+    site = Site(root=STORE)
+    inner = site._request
+    site._request = lambda url: (asked.append(url), inner(url))[1]
+    profile = {"sources": {"s1": {"url": STORE, "fetched": "2026-11-28T10:00:00Z"}}}
+    photos, notes = add_shop(profile, site, STORE, HOME.decode())
+    assert photos == {}
+    assert sum("/cdn/shop/" in u for u in asked) == 3
+    assert any("didn't answer" in n for n in notes)
+    assert len(profile["products"]) == 6  # the products themselves are kept
